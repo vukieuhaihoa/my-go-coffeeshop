@@ -18,6 +18,7 @@ import (
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/grpcapi"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/grpcserver"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
 
@@ -54,9 +55,7 @@ func New(cfg *config.Config, log logger.Logger) *App {
 // Returns:
 //   - An error if there was an issue running the application.
 func (app *App) Run(ctx context.Context, lis net.Listener) error {
-	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(
-		logUnary(app.log),
-		recoverUnary(app.log)))
+	srv := grpcserver.New(app.log)
 	productv1.RegisterProductServiceServer(srv, grpcapi.NewServer(catalog.New()))
 
 	// ① Health: cho người khác hỏi "còn làm việc được không?"
@@ -89,7 +88,7 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 
 		// ③ Báo "tôi sắp nghỉ" TRƯỚC khi bắt đầu tắt
 		hs.Shutdown()
-		return gracefulStop(srv, shutdownTimeout)
+		return grpcserver.GracefulStop(srv, shutdownTimeout)
 	})
 
 	if err := g.Wait(); err != nil {
@@ -98,21 +97,4 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 
 	app.log.Info("bye")
 	return nil
-}
-
-func gracefulStop(srv *grpc.Server, d time.Duration) error {
-	done := make(chan struct{})
-	go func() {
-		srv.GracefulStop()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		return nil
-	case <-time.After(d):
-		srv.Stop()
-		<-done
-		return fmt.Errorf("gRPC server stop time out after %s", d)
-	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/vukieuhaihoa/my-go-coffeeshop/cmd/product/config"
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/configs"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
@@ -20,7 +21,7 @@ import (
 
 func testConfig() *config.Config {
 	return &config.Config{
-		App: config.App{
+		App: configs.App{
 			Name:    "product-test",
 			Version: "1.0.0",
 		},

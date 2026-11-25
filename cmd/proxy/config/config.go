@@ -5,33 +5,24 @@ import (
 	"fmt"
 
 	"github.com/ilyakaznacheev/cleanenv"
+
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/configs"
 )
 
 type (
 	// Config holds the configuration for the proxy service.
 	Config struct {
-		App      `yaml:"app"`
-		HTTP     `yaml:"http"`
-		Upstream `yaml:"upstream"`
-		CORS     `yaml:"cors"`
-		Log      `yaml:"logger"`
-	}
-
-	// App holds the application-level configuration.
-	App struct {
-		Name    string `yaml:"name" env:"APP_NAME" env-default:"proxy-service" env-description:"The name of the application"`
-		Version string `yaml:"version" env:"APP_VERSION" env-default:"1.0.0" env-description:"The version of the application"`
+		configs.App `yaml:"app"`
+		HTTP        `yaml:"http"`
+		Upstream    `yaml:"upstream"`
+		CORS        `yaml:"cors"`
+		configs.Log `yaml:"logger"`
 	}
 
 	// HTTP holds the HTTP server configuration.
 	HTTP struct {
 		Host string `yaml:"host" env:"HTTP_HOST" env-default:"0.0.0.0" env-description:"The host of the HTTP server"`
 		Port string `env-required:"true" yaml:"port" env:"HTTP_PORT" env-description:"The port of the HTTP server"`
-	}
-
-	// Log holds the logging configuration.
-	Log struct {
-		Level string `yaml:"log_level" env:"LOG_LEVEL" env-default:"debug" env-description:"The log level of the application"`
 	}
 
 	// Upstream holds the addresses of the gRPC services behind the proxy.
