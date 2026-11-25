@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package coffeeshop.counter.v1;
+
+import "coffeeshop/common/v1/common.proto";
+import "google/api/annotations.proto";
+
+// CounterService là quầy nhận order.
+service CounterService {
+  // PlaceOrder nhận một order rồi chuyển phần đồ uống cho barista, phần đồ ăn cho kitchen.
+  rpc PlaceOrder(PlaceOrderRequest) returns (PlaceOrderResponse) {
+    option (google.api.http) = {
+      post: "/v1/api/orders"
+      body: "*"
+    };
+  }
+}
+
+message PlaceOrderRequest {
+  coffeeshop.common.v1.OrderSource order_source = 1;
+  coffeeshop.common.v1.Location location = 2;
+  string loyalty_member_id = 3;
+  repeated OrderItem barista_items = 4;
+  repeated OrderItem kitchen_items = 5;
+}
+
+message PlaceOrderResponse {}
+
+// OrderItem là một món trong order, gọi theo tên như product: "LATTE", "CROISSANT".
+message OrderItem {
+  string item_type = 1;
+}

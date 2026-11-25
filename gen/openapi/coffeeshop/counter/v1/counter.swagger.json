@@ -1,0 +1,145 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "coffeeshop/counter/v1/counter.proto",
+    "version": "version not set"
+  },
+  "tags": [
+    {
+      "name": "CounterService",
+      "description": "CounterService là quầy nhận order."
+    }
+  ],
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "paths": {
+    "/v1/api/orders": {
+      "post": {
+        "summary": "PlaceOrder nhận một order rồi chuyển phần đồ uống cho barista, phần đồ ăn cho kitchen.",
+        "operationId": "CounterService_PlaceOrder",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1PlaceOrderResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1PlaceOrderRequest"
+            }
+          }
+        ],
+        "tags": [
+          "CounterService"
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "commonV1Location": {
+      "type": "string",
+      "enum": [
+        "LOCATION_UNSPECIFIED",
+        "LOCATION_ATLANTA",
+        "LOCATION_CHARLOTTE",
+        "LOCATION_RALEIGH"
+      ],
+      "default": "LOCATION_UNSPECIFIED",
+      "description": "Location là chi nhánh của quán."
+    },
+    "protobufAny": {
+      "type": "object",
+      "properties": {
+        "@type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "rpcStatus": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/protobufAny"
+          }
+        }
+      }
+    },
+    "v1OrderItem": {
+      "type": "object",
+      "properties": {
+        "itemType": {
+          "type": "string"
+        }
+      },
+      "description": "OrderItem là một món trong order, gọi theo tên như product: \"LATTE\", \"CROISSANT\"."
+    },
+    "v1OrderSource": {
+      "type": "string",
+      "enum": [
+        "ORDER_SOURCE_UNSPECIFIED",
+        "ORDER_SOURCE_COUNTER",
+        "ORDER_SOURCE_WEB"
+      ],
+      "default": "ORDER_SOURCE_UNSPECIFIED",
+      "description": "OrderSource cho biết order được đặt từ đâu."
+    },
+    "v1PlaceOrderRequest": {
+      "type": "object",
+      "properties": {
+        "orderSource": {
+          "$ref": "#/definitions/v1OrderSource"
+        },
+        "location": {
+          "$ref": "#/definitions/commonV1Location"
+        },
+        "loyaltyMemberId": {
+          "type": "string"
+        },
+        "baristaItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OrderItem"
+          }
+        },
+        "kitchenItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OrderItem"
+          }
+        }
+      }
+    },
+    "v1PlaceOrderResponse": {
+      "type": "object"
+    }
+  }
+}
