@@ -1,20 +1,30 @@
-CONFIG_PATH ?= cmd/product/config.yml
+PRODUCT_CONFIG_PATH ?= cmd/product/config.yml
 PROXY_CONFIG_PATH ?= cmd/proxy/config.yml
+COUNTER_CONFIG_PATH ?= cmd/counter/config.yml
+RABBITMQ_TEST_URL ?= amqp://guest:guest@localhost:5672/
 
-.PHONY: run-product build-product run-proxy build-proxy
+.PHONY: run-product build-product 
 run-product:
-	go run ./cmd/product/ -config $(CONFIG_PATH)
+	go run ./cmd/product/ -config $(PRODUCT_CONFIG_PATH)
 
 build-product:
 	go build -o bin/product ./cmd/product
 
+.PHONY: run-counter build-counter
+run-counter:
+	go run ./cmd/counter/ -config $(COUNTER_CONFIG_PATH)
+
+build-counter:
+	go build -o bin/counter ./cmd/counter
+
+.PHONY: run-proxy build-proxy
 run-proxy:
 	go run ./cmd/proxy/ -config $(PROXY_CONFIG_PATH)
 
 build-proxy:
 	go build -o bin/proxy ./cmd/proxy
 
-.PHONY: tidy lint fmt test
+.PHONY: tidy lint fmt test test-integration
 tidy:
 	go mod tidy
 
@@ -26,7 +36,11 @@ fmt:
 	golangci-lint fmt ./...
 
 test:
-	go test -race -cover ./...
+	go test -v -race -cover ./...
+
+# cần RabbitMQ đang chạy: docker compose up -d rabbitmq
+test-integration:
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/counter/app/
 
 .PHONY: compose-up compose-down docker-build-product docker-compose-logs
 compose-up:
@@ -57,3 +71,31 @@ proto-gen:
 
 proto-breaking:
 	buf breaking --against '.git#branch=main'
+
+
+COVERAGE_FOLDER ?= coverage
+COVERAGE_EXCLUDE ?= /gen/
+COVERAGE_THRESHOLD ?= 50
+
+.PHONY: clean-coverage cover cover-integration
+clean-coverage:
+	rm -rf $(COVERAGE_FOLDER)	
+
+# chạy test, xuất báo cáo HTML, mở trình duyệt, rồi kiểm tra ngưỡng
+cover: clean-coverage
+	mkdir -p $(COVERAGE_FOLDER)
+	go test -race -count=1 -covermode=atomic -coverpkg=./... -coverprofile=$(COVERAGE_FOLDER)/coverage.tmp ./...
+	grep -v -E "$(COVERAGE_EXCLUDE)" $(COVERAGE_FOLDER)/coverage.tmp > $(COVERAGE_FOLDER)/coverage.out
+	go tool cover -html=$(COVERAGE_FOLDER)/coverage.out -o $(COVERAGE_FOLDER)/coverage.html
+	open $(COVERAGE_FOLDER)/coverage.html
+	@total=$$(go tool cover -func=$(COVERAGE_FOLDER)/coverage.out | grep total: | awk '{print $$3}' | sed 's/%//'); \
+	if [ $$(echo "$$total < $(COVERAGE_THRESHOLD)" | bc -l) -eq 1 ]; then \
+		echo "❌ Coverage ($$total%) is below threshold ($(COVERAGE_THRESHOLD)%)"; \
+		exit 1; \
+	else \
+		echo "✅ Coverage ($$total%) meets threshold ($(COVERAGE_THRESHOLD)%)"; \
+	fi
+
+# giống cover nhưng chạy cả integration test, cần RabbitMQ đang chạy
+cover-integration:
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) $(MAKE) cover

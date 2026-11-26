@@ -5,3 +5,5 @@ bin/
 
 
 postgres_data/
+
+coverage/
