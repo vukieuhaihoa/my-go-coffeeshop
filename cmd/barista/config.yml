@@ -1,0 +1,14 @@
+app:
+  name: barista-service
+  version: 1.0.0
+
+rabbitmq:
+  url: amqp://guest:guest@localhost:5672/
+  exchange: orders
+
+barista:
+  queue: barista.orders
+  brew_time: 2s
+
+logger:
+  log_level: debug

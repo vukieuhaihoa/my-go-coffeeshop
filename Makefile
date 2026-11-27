@@ -2,6 +2,14 @@ PRODUCT_CONFIG_PATH ?= cmd/product/config.yml
 PROXY_CONFIG_PATH ?= cmd/proxy/config.yml
 COUNTER_CONFIG_PATH ?= cmd/counter/config.yml
 RABBITMQ_TEST_URL ?= amqp://guest:guest@localhost:5672/
+BARISTA_CONFIG_PATH ?= cmd/barista/config.yml
+
+.PHONY: run-barista build-barista
+run-barista:
+	go run ./cmd/barista/ -config $(BARISTA_CONFIG_PATH)
+
+build-barista:
+	go build -o bin/barista ./cmd/barista
 
 .PHONY: run-product build-product 
 run-product:
@@ -41,7 +49,8 @@ test:
 # cần RabbitMQ đang chạy: docker compose up -d rabbitmq
 test-integration:
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/counter/app/
-
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/barista/app/
+	
 .PHONY: compose-up compose-down docker-build-product docker-compose-logs
 compose-up:
 	docker compose up -d
