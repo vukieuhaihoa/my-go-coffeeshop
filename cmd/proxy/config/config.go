@@ -28,6 +28,7 @@ type (
 	// Upstream holds the addresses of the gRPC services behind the proxy.
 	Upstream struct {
 		ProductAddr string `yaml:"product_addr" env:"PRODUCT_ADDR" env-required:"true"`
+		CounterAddr string `yaml:"counter_addr" env:"COUNTER_ADDR" env-required:"true"`
 	}
 
 	// CORS lists the browser origins allowed to call the proxy.

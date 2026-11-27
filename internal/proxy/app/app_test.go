@@ -37,6 +37,7 @@ func startProduct(t *testing.T) string {
 func TestRunProxiesToProduct(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.ProductAddr = startProduct(t)
+	cfg.CounterAddr = "127.0.0.1:1"
 
 	var buf bytes.Buffer
 	lg, err := logger.NewSlogLogger(&buf, "DEBUG")
