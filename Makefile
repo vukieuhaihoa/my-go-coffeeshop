@@ -50,7 +50,7 @@ test:
 test-integration:
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/counter/app/
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/barista/app/
-	
+
 .PHONY: compose-up compose-down docker-build-product docker-compose-logs
 compose-up:
 	docker compose up -d
