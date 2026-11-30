@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package coffeeshop.common.v1;
+
+// OrderSource cho biết order được đặt từ đâu.
+enum OrderSource {
+  ORDER_SOURCE_UNSPECIFIED = 0;
+  ORDER_SOURCE_COUNTER = 1;
+  ORDER_SOURCE_WEB = 2;
+}
+
+// Location là chi nhánh của quán.
+enum Location {
+  LOCATION_UNSPECIFIED = 0;
+  LOCATION_ATLANTA = 1;
+  LOCATION_CHARLOTTE = 2;
+  LOCATION_RALEIGH = 3;
+}

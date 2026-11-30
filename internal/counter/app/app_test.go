@@ -1,0 +1,209 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
+
+	"github.com/vukieuhaihoa/my-go-coffeeshop/cmd/counter/config"
+	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
+	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/configs"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
+
+	amqp "github.com/rabbitmq/amqp091-go"
+)
+
+func testConfig(url, exchange string) *config.Config {
+	cfg := &config.Config{}
+	cfg.App = configs.App{
+		Name:    "counter-test",
+		Version: "0.1.0",
+	}
+	cfg.URL = url
+	cfg.Exchange = exchange
+	return cfg
+}
+
+func newTestConn(t *testing.T, lis *bufconn.Listener) *grpc.ClientConn {
+	t.Helper()
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return lis.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("failed to create gRPC client: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	return conn
+}
+
+func TestRunFailsWithoutRabbitMQ(t *testing.T) {
+	lg, err := logger.NewSlogLogger(io.Discard, "debug")
+	if err != nil {
+		t.Fatalf("Failed to create logger: %v", err)
+	}
+
+	cfg := testConfig("amqp://guest:guest@127.0.0.1:1/", "orders")
+	err = New(cfg, lg).Run(context.Background(), bufconn.Listen(1<<20))
+	if err == nil {
+		t.Fatalf("Expected error, but got nil")
+	}
+	if !strings.Contains(err.Error(), "connect rabbitmq") {
+		t.Fatalf("Expected error containing 'connect rabbitmq', but got: %v", err)
+	}
+}
+
+func TestRunPublishesOrder(t *testing.T) {
+	url := os.Getenv("RABBITMQ_TEST_URL")
+	if url == "" {
+		t.Skip("RABBITMQ_TEST_URL not set, skipping test")
+	}
+
+	var buf bytes.Buffer
+	lg, err := logger.NewSlogLogger(&buf, "DEBUG")
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	cfg := testConfig(url, fmt.Sprintf("test.orders.%d", time.Now().UnixNano()))
+	conn, err := amqp.Dial(cfg.URL)
+	if err != nil {
+		t.Fatalf("connect to RabbitMQ: %v", err)
+	}
+	t.Cleanup(func() {
+		if cerr := conn.Close(); cerr != nil {
+			t.Logf("close connection: %v", cerr)
+		}
+	})
+
+	ch, err := conn.Channel()
+	if err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	t.Cleanup(func() {
+		if cherr := ch.Close(); cherr != nil {
+			t.Logf("close channel: %v", cherr)
+		}
+	})
+
+	err = ch.ExchangeDeclare(cfg.Exchange, amqp.ExchangeTopic, true, false, false, false, nil)
+	if err != nil {
+		t.Fatalf("declare exchange: %v", err)
+	}
+
+	t.Cleanup(func() {
+		chErr := ch.ExchangeDelete(cfg.Exchange, false, false)
+		if chErr != nil {
+			t.Logf("delete exchange: %v", chErr)
+		}
+	})
+
+	queue, err := ch.QueueDeclare("", false, false, true, false, nil)
+	if err != nil {
+		t.Fatalf("declare queue: %v", err)
+	}
+	t.Cleanup(func() {
+		_, qErr := ch.QueueDelete(queue.Name, false, false, false)
+		if qErr != nil {
+			t.Logf("delete queue: %v", qErr)
+		}
+	})
+
+	qErr := ch.QueueBind(queue.Name, event.BaristaOrderKey, cfg.Exchange, false, nil)
+	if qErr != nil {
+		t.Fatalf("bind queue: %v", qErr)
+	}
+
+	msgs, err := ch.Consume(queue.Name, "", true, false, false, false, nil)
+	if err != nil {
+		t.Fatalf("consume messages: %v", err)
+	}
+
+	lis := bufconn.Listen(1 << 20)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	runErr := make(chan error, 1)
+	go func() {
+		app := New(cfg, lg)
+		runErr <- app.Run(ctx, lis)
+	}()
+
+	client := counterv1.NewCounterServiceClient(newTestConn(t, lis))
+	rpcCtx, rpcCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer rpcCancel()
+
+	_, err = client.PlaceOrder(rpcCtx, &counterv1.PlaceOrderRequest{
+		OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
+		Location:     commonv1.Location_LOCATION_ATLANTA,
+		BaristaItems: []*counterv1.OrderItem{{ItemType: "LATTE"}},
+	})
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+
+	select {
+	case d := <-msgs:
+		if d.ContentType != "application/json" {
+			t.Fatalf("expected content type 'application/json', got '%s'", d.ContentType)
+		}
+		if d.DeliveryMode != amqp.Persistent {
+			t.Fatalf("expected delivery mode 'persistent', got '%d'", d.DeliveryMode)
+		}
+
+		var body event.OrderPlaced
+		err := json.Unmarshal(d.Body, &body)
+		if err != nil {
+			t.Fatalf("failed to unmarshal message: %v", err)
+		}
+
+		if !slices.Equal(body.Items, []string{"LATTE"}) {
+			t.Errorf("expected item 'LATTE', got '%s'", body.Items[0])
+		}
+
+	case <-time.After(5 * time.Second):
+		t.Fatal("no message received from RabbitMQ")
+	}
+
+	cancel()
+
+	select {
+	case err := <-runErr:
+		if err != nil {
+			t.Fatalf("Run = %v, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return in time after context cancellation")
+	}
+
+	logOutput := buf.String()
+	if !bytes.Contains([]byte(logOutput), []byte("msg=rpc")) {
+		t.Errorf("expected log output to contain 'msg=rpc', got %s", logOutput)
+	}
+	if !bytes.Contains([]byte(logOutput), []byte("PlaceOrder")) {
+		t.Errorf("expected log output to contain 'PlaceOrder', got %s", logOutput)
+	}
+	if !bytes.Contains([]byte(logOutput), []byte("shutting down")) {
+		t.Errorf("expected log output to contain 'shutting down', got %s", logOutput)
+	}
+	if !bytes.Contains([]byte(logOutput), []byte("msg=bye")) {
+		t.Errorf("expected log output to contain 'msg=bye', got %s", logOutput)
+	}
+}

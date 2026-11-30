@@ -5,33 +5,16 @@ import (
 	"fmt"
 
 	"github.com/ilyakaznacheev/cleanenv"
+
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/configs"
 )
 
-type (
-	// Config holds the configuration for the product service.
-	Config struct {
-		App  `yaml:"app"`
-		GRPC `yaml:"grpc"`
-		Log  `yaml:"logger"`
-	}
-
-	// App holds the application-level configuration.
-	App struct {
-		Name    string `yaml:"name" env:"APP_NAME" env-default:"product-service" env-description:"The name of the application"`
-		Version string `yaml:"version" env:"APP_VERSION" env-default:"1.0.0" env-description:"The version of the application"`
-	}
-
-	// GRPC holds the gRPC server configuration.
-	GRPC struct {
-		Host string `yaml:"host" env:"GRPC_HOST" env-default:"0.0.0.0" env-description:"The host of the gRPC server"`
-		Port string `env-required:"true" yaml:"port" env:"GRPC_PORT" env-description:"The port of the gRPC server"`
-	}
-
-	// Log holds the logging configuration.
-	Log struct {
-		Level string `yaml:"log_level" env:"LOG_LEVEL" env-default:"debug" env-description:"The log level of the application"`
-	}
-)
+// Config holds the configuration for the product service.
+type Config struct {
+	configs.App  `yaml:"app"`
+	configs.GRPC `yaml:"grpc"`
+	configs.Log  `yaml:"logger"`
+}
 
 // NewConfig reads the configuration from the specified path and returns a Config instance.
 // It uses the cleanenv package to read the configuration from a YAML file and environment variables.

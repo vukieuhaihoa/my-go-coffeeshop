@@ -8,6 +8,7 @@ http:
 
 upstream:
   product_addr: localhost:5001
+  counter_addr: localhost:5002
 
 cors:
   allowed_origins:

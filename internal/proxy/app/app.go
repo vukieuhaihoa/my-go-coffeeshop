@@ -51,17 +51,19 @@ func New(cfg *config.Config, log logger.Logger) *App {
 // Returns:
 //   - An error if there was an issue running the application.
 func (app *App) Run(ctx context.Context, lis net.Listener) error {
-	conn, err := grpc.NewClient(app.cfg.ProductAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	productConn, err := grpc.NewClient(app.cfg.ProductAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return fmt.Errorf("create product client: %w", err)
 	}
-	defer func() {
-		if cerr := conn.Close(); cerr != nil {
-			app.log.Error("failed to close gRPC connection", "error", cerr)
-		}
-	}()
+	defer app.closeConn("product", productConn)
 
-	gw, err := gateway.New(ctx, conn)
+	counterConn, err := grpc.NewClient(app.cfg.CounterAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return fmt.Errorf("create counter client: %w", err)
+	}
+	defer app.closeConn("counter", counterConn)
+
+	gw, err := gateway.New(ctx, productConn, counterConn)
 	if err != nil {
 		return fmt.Errorf("create gateway: %w", err)
 	}
@@ -112,4 +114,11 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 
 	app.log.Info("bye")
 	return nil
+}
+
+// closeConn closes the gRPC connection to an upstream service and logs a failure.
+func (app *App) closeConn(name string, conn *grpc.ClientConn) {
+	if cerr := conn.Close(); cerr != nil {
+		app.log.Error("failed to close gRPC connection", "upstream", name, "error", cerr)
+	}
 }

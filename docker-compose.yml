@@ -14,6 +14,18 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql
 
+  rabbitmq:
+    image: rabbitmq:4.4-management-alpine
+    hostname: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
   product:
     build:
       context: .
@@ -36,13 +48,43 @@ services:
     image: my-go-coffeeshop-proxy
     environment:
       PRODUCT_ADDR: product:5001
+      COUNTER_ADDR: counter:5002
       CORS_ALLOWED_ORIGINS: http://localhost:8888
     ports:
       - "5000:5000"
     depends_on:
       - product
+      - counter
     stop_grace_period: 10s
-    
+
+  counter:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.counter
+    image: my-go-coffeeshop-counter
+    environment:
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    ports:
+      - "5002:5002"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: on-failure
+    stop_grace_period: 10s
+
+  barista:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.barista
+    image: my-go-coffeeshop-barista
+    environment:
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: on-failure
+    stop_grace_period: 10s
+
 volumes:
   postgres_data:
 

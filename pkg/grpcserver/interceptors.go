@@ -1,4 +1,5 @@
-package app
+// Package grpcserver provides gRPC server interceptors for logging and error recovery.
+package grpcserver
 
 import (
 	"context"

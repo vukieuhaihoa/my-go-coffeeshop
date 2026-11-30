@@ -14,3 +14,46 @@ GET {{host}}/v1/api/items-by-types/CAPPUCCINO,LATTE
 
 ### Loại không tồn tại
 GET {{host}}/v1/api/items-by-types/PHO
+
+### Tạo đơn hàng
+POST {{host}}/v1/api/orders
+Content-Type: application/json
+
+{
+  "orderSource": "ORDER_SOURCE_WEB",
+  "location": "LOCATION_ATLANTA",
+  "baristaItems": [
+    {
+      "itemType": "LATTE"
+    },
+    {
+      "itemType": "CAPPUCCINO"
+    }
+  ],
+  "kitchenItems": [
+    {
+      "itemType": "CROISSANT"
+    }
+  ]
+} 
+
+### Tạo đơn hàng: thiếu location
+POST {{host}}/v1/api/orders
+Content-Type: application/json
+
+{
+  "orderSource": "ORDER_SOURCE_WEB",
+  "baristaItems": [
+    {
+      "itemType": "LATTE"
+    },
+    {
+      "itemType": "CAPPUCCINO"
+    }
+  ],
+  "kitchenItems": [
+    {
+      "itemType": "CROISSANT"
+    }
+  ]
+}
