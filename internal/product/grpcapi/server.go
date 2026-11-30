@@ -112,5 +112,6 @@ func toProtoItem(item entity.ItemType) *productv1.Item {
 	return &productv1.Item{
 		Type:  item.Type,
 		Price: item.Price,
+		Name:  item.Name,
 	}
 }
