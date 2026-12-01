@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	amqp "github.com/rabbitmq/amqp091-go"
+
 	"github.com/vukieuhaihoa/my-go-coffeeshop/cmd/barista/config"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
-
-	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 // syncBuffer is a bytes.Buffer that one goroutine can write while another one reads.
@@ -131,9 +132,13 @@ func TestRunConsumesOrder(t *testing.T) {
 
 	waitForLog(t, buf, runErr, "waiting for orders")
 
-	body, err := json.Marshal(event.OrderPlaced{
-		Location: "LOCATION_ATLANTA",
-		Items:    []string{"LATTE"},
+	orderID := uuid.New()
+
+	body, err := json.Marshal(event.BaristaOrdered{
+		OrderID:    orderID,
+		LineItemID: uuid.New(),
+		ItemType:   "LATTE",
+		Location:   "LOCATION_ATLANTA",
 	})
 	if err != nil {
 		t.Fatalf("marshal order: %v", err)
@@ -161,7 +166,7 @@ func TestRunConsumesOrder(t *testing.T) {
 	}
 
 	logs := buf.String()
-	for _, want := range []string{"item=LATTE", "shutting down", "msg=bye"} {
+	for _, want := range []string{"item=LATTE", "shutting down", "msg=bye", "order_id=" + orderID.String()} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("log does not contain %q:\n%s", want, logs)
 		}

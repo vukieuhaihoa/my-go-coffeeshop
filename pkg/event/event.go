@@ -14,15 +14,6 @@ const (
 	KitchenOrderKey = "orders.kitchen"
 )
 
-// OrderPlaced tells one station (barista or kitchen) which items of a new order it has to make.
-type OrderPlaced struct {
-	OrderSource     string    `json:"order_source"`
-	Location        string    `json:"location"`
-	LoyaltyMemberID string    `json:"loyalty_member_id,omitempty"`
-	Items           []string  `json:"items"`
-	PlacedAt        time.Time `json:"placed_at"`
-}
-
 // Event is a message published to the order exchange.
 type Event interface {
 	// RoutingKey decides which queues get the event.

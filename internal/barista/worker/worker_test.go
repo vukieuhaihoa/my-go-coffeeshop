@@ -14,13 +14,28 @@ func TestBarista_Handle(t *testing.T) {
 		wantErr bool
 	}{
 		{
-			name:    "two drinks",
-			body:    []byte(`{"items":["LATTE","ESPRESSO"]}`),
+			name:    "one drink",
+			body:    []byte(`{"order_id":"0196b4a4-2f8e-7a43-9b1e-3c5d7e9f1a2b","item_type":"LATTE"}`),
 			wantErr: false,
 		},
 		{
-			name:    "no items",
-			body:    []byte(`{"items":[]}`),
+			name:    "no order ID",
+			body:    []byte(`{"item_type":"LATTE"`),
+			wantErr: true,
+		},
+		{
+			name:    "no item type",
+			body:    []byte(`{"order_id":"0196b4a4-2f8e-7a43-9b1e-3c5d7e9f1a2b"}`),
+			wantErr: true,
+		},
+		{
+			name:    "bad order id",
+			body:    []byte(`{"order_id":"42","item_type":"LATTE"}`),
+			wantErr: true,
+		},
+		{
+			name:    "wrong json",
+			body:    []byte(`{"items":["LATTE"]}`),
 			wantErr: true,
 		},
 		{
