@@ -64,11 +64,14 @@ services:
     image: my-go-coffeeshop-counter
     environment:
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      PRODUCT_ADDR: product:5001
     ports:
       - "5002:5002"
     depends_on:
       rabbitmq:
         condition: service_healthy
+      product:
+        condition: service_started
     restart: on-failure
     stop_grace_period: 10s
 
