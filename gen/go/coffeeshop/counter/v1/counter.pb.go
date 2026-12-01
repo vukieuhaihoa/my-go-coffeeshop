@@ -100,7 +100,11 @@ func (x *PlaceOrderRequest) GetKitchenItems() []*OrderItem {
 }
 
 type PlaceOrderResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// order_id là mã của order vừa tạo, dùng để hỏi lại trạng thái order sau này.
+	OrderId string `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	// total là tổng tiền của order, dùng để hiển thị cho khách hàng.
+	Total         float64 `protobuf:"fixed64,2,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -133,6 +137,20 @@ func (x *PlaceOrderResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use PlaceOrderResponse.ProtoReflect.Descriptor instead.
 func (*PlaceOrderResponse) Descriptor() ([]byte, []int) {
 	return file_coffeeshop_counter_v1_counter_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *PlaceOrderResponse) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *PlaceOrderResponse) GetTotal() float64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
 }
 
 // OrderItem là một món trong order, gọi theo tên như product: "LATTE", "CROISSANT".
@@ -190,8 +208,10 @@ const file_coffeeshop_counter_v1_counter_proto_rawDesc = "" +
 	"\blocation\x18\x02 \x01(\x0e2\x1e.coffeeshop.common.v1.LocationR\blocation\x12*\n" +
 	"\x11loyalty_member_id\x18\x03 \x01(\tR\x0floyaltyMemberId\x12E\n" +
 	"\rbarista_items\x18\x04 \x03(\v2 .coffeeshop.counter.v1.OrderItemR\fbaristaItems\x12E\n" +
-	"\rkitchen_items\x18\x05 \x03(\v2 .coffeeshop.counter.v1.OrderItemR\fkitchenItems\"\x14\n" +
-	"\x12PlaceOrderResponse\"(\n" +
+	"\rkitchen_items\x18\x05 \x03(\v2 .coffeeshop.counter.v1.OrderItemR\fkitchenItems\"E\n" +
+	"\x12PlaceOrderResponse\x12\x19\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x14\n" +
+	"\x05total\x18\x02 \x01(\x01R\x05total\"(\n" +
 	"\tOrderItem\x12\x1b\n" +
 	"\titem_type\x18\x01 \x01(\tR\bitemType2\x8e\x01\n" +
 	"\x0eCounterService\x12|\n" +

@@ -17,6 +17,7 @@ import (
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
 	counterapi "github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/grpcapi"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
 	productapi "github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
@@ -37,13 +38,6 @@ func newTestGateway(t *testing.T) http.Handler {
 		t.Fatalf("create logger: %v", err)
 	}
 
-	srv := grpc.NewServer()
-	productv1.RegisterProductServiceServer(srv, productapi.NewServer(catalog.New()))
-	counterv1.RegisterCounterServiceServer(srv, counterapi.NewServer(nopPublisher{}, lg))
-
-	go func() { _ = srv.Serve(ls) }()
-	t.Cleanup(srv.Stop)
-
 	conn, err := grpc.NewClient("passthrough:///bufnet",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			return ls.DialContext(ctx)
@@ -54,6 +48,13 @@ func newTestGateway(t *testing.T) http.Handler {
 		t.Fatalf("failed to create gRPC client: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+
+	srv := grpc.NewServer()
+	productv1.RegisterProductServiceServer(srv, productapi.NewServer(catalog.New()))
+	counterv1.RegisterCounterServiceServer(srv, counterapi.NewServer(menu.NewClient(conn), nopPublisher{}, lg))
+
+	go func() { _ = srv.Serve(ls) }()
+	t.Cleanup(srv.Stop)
 
 	gw, err := New(context.Background(), conn, conn)
 	if err != nil {
@@ -162,6 +163,11 @@ func TestGatewayCounter(t *testing.T) {
 		{
 			name:       "not json",
 			body:       "latte please",
+			wantStatus: 400,
+		},
+		{
+			name:       "not on the menu",
+			body:       `{"orderSource":"ORDER_SOURCE_WEB","location":"LOCATION_ATLANTA","baristaItems":[{"itemType":"PHO"}]}`,
 			wantStatus: 400,
 		},
 	}

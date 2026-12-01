@@ -26,8 +26,8 @@ message GetItemTypesResponse {
 }
 
 message ItemType {
-  string name  = 1;
-  int32  type  = 2;
+  string name = 1;
+  int32 type = 2;
   double price = 3;
   string image = 4;
 }
@@ -41,7 +41,7 @@ message GetItemsByTypeResponse {
 }
 
 message Item {
-  int32  type  = 1;
+  int32 type = 1;
   double price = 2;
-  string name  = 3;
+  string name = 3;
 }

@@ -42,7 +42,7 @@ func (o *Order) AddLineItem(itemType string, price float64, station Station) err
 	if itemType == "" {
 		return errors.New("item type is required")
 	}
-	if price < 0 {
+	if price <= 0 {
 		return fmt.Errorf("%s: price must be positive, got %v", itemType, price)
 	}
 

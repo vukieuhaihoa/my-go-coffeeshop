@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,12 +19,32 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/cmd/counter/config"
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
+	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/configs"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 )
+
+func startProduct(t *testing.T) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+
+	srv := grpc.NewServer()
+	productv1.RegisterProductServiceServer(srv, grpcapi.NewServer(catalog.New()))
+	go func() {
+		_ = srv.Serve(lis)
+	}()
+	t.Cleanup(srv.Stop)
+
+	return lis.Addr().String()
+}
 
 func testConfig(url, exchange string) *config.Config {
 	cfg := &config.Config{}
@@ -83,6 +102,8 @@ func TestRunPublishesOrder(t *testing.T) {
 	}
 
 	cfg := testConfig(url, fmt.Sprintf("test.orders.%d", time.Now().UnixNano()))
+	cfg.ProductAddr = startProduct(t)
+
 	conn, err := amqp.Dial(cfg.URL)
 	if err != nil {
 		t.Fatalf("connect to RabbitMQ: %v", err)
@@ -150,7 +171,7 @@ func TestRunPublishesOrder(t *testing.T) {
 	rpcCtx, rpcCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer rpcCancel()
 
-	_, err = client.PlaceOrder(rpcCtx, &counterv1.PlaceOrderRequest{
+	res, err := client.PlaceOrder(rpcCtx, &counterv1.PlaceOrderRequest{
 		OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
 		Location:     commonv1.Location_LOCATION_ATLANTA,
 		BaristaItems: []*counterv1.OrderItem{{ItemType: "LATTE"}},
@@ -168,16 +189,18 @@ func TestRunPublishesOrder(t *testing.T) {
 			t.Fatalf("expected delivery mode 'persistent', got '%d'", d.DeliveryMode)
 		}
 
-		var body event.OrderPlaced
+		var body event.BaristaOrdered
 		err := json.Unmarshal(d.Body, &body)
 		if err != nil {
 			t.Fatalf("failed to unmarshal message: %v", err)
 		}
 
-		if !slices.Equal(body.Items, []string{"LATTE"}) {
-			t.Errorf("expected item 'LATTE', got '%s'", body.Items[0])
+		if body.ItemType != "LATTE" {
+			t.Errorf("expected item type 'LATTE', got '%s'", body.ItemType)
 		}
-
+		if body.OrderID.String() != res.GetOrderId() {
+			t.Errorf("expected order ID '%s', got '%s'", res.GetOrderId(), body.OrderID.String())
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no message received from RabbitMQ")
 	}

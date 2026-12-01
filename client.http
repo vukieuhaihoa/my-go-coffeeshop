@@ -57,3 +57,17 @@ Content-Type: application/json
     }
   ]
 }
+
+### Tạo đơn hàng: loại món không có trong menu
+POST {{host}}/v1/api/orders
+Content-Type: application/json
+
+{
+  "orderSource": "ORDER_SOURCE_WEB",
+  "location": "LOCATION_ATLANTA",
+  "baristaItems": [
+    {
+      "itemType": "PHO"
+    }
+  ]
+}

@@ -9,13 +9,22 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/configs"
 )
 
-// Config holds the configuration for the counter service.
-type Config struct {
-	configs.App      `yaml:"app"`
-	configs.GRPC     `yaml:"grpc"`
-	configs.RabbitMQ `yaml:"rabbitmq"`
-	configs.Log      `yaml:"logger"`
-}
+type (
+
+	// Config holds the configuration for the counter service.
+	Config struct {
+		configs.App      `yaml:"app"`
+		configs.GRPC     `yaml:"grpc"`
+		configs.RabbitMQ `yaml:"rabbitmq"`
+		configs.Log      `yaml:"logger"`
+		Upstream         `yaml:"upstream"`
+	}
+
+	// Upstream holds the addresses of the gRPC services the counter calls.
+	Upstream struct {
+		ProductAddr string `yaml:"product_addr" env:"PRODUCT_ADDR" env-required:"true"`
+	}
+)
 
 // NewConfig reads the configuration from the specified path and returns a Config instance.
 // It uses the cleanenv package to read the configuration from a YAML file and environment variables.
