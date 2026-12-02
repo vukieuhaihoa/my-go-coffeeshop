@@ -139,7 +139,18 @@
       }
     },
     "v1PlaceOrderResponse": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "description": "order_id là mã của order vừa tạo, dùng để hỏi lại trạng thái order sau này."
+        },
+        "total": {
+          "type": "number",
+          "format": "double",
+          "description": "total là tổng tiền của order, dùng để hiển thị cho khách hàng."
+        }
+      }
     }
   }
 }

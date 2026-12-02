@@ -139,3 +139,24 @@ func TestGetItemsByType(t *testing.T) {
 		})
 	}
 }
+
+func TestGetItemsByTypeReturnsNames(t *testing.T) {
+	res, err := newTestClient(t).GetItemsByType(context.Background(), &productv1.GetItemsByTypeRequest{ItemTypes: "LATTE,CROISSANT"})
+	if err != nil {
+		t.Fatalf("GetItemsByType failed: %v", err)
+	}
+
+	want := []struct {
+		name  string
+		price float64
+	}{{"LATTE", 4.5}, {"CROISSANT", 3.25}}
+
+	for i, item := range res.Items {
+		if item.Name != want[i].name {
+			t.Errorf("expected item name %s, got %s", want[i].name, item.Name)
+		}
+		if item.Price != want[i].price {
+			t.Errorf("expected item price %f, got %f", want[i].price, item.Price)
+		}
+	}
+}

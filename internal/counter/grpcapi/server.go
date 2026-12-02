@@ -4,6 +4,8 @@ package grpcapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -11,9 +13,20 @@ import (
 
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
+
+// menuTimeout is how long PlaceOrder waits for the product service.
+const menuTimeout = time.Second
+
+// Menu tells the price of the items the shop sells.
+// Prices returns an error wrapping menu.ErrUnknownItem if an item is not on the menu.
+type Menu interface {
+	// Prices returns the price of every item in names, keyed by name.
+	Prices(ctx context.Context, names []string) (map[string]float64, error)
+}
 
 // Publisher sends a message to the order exchange with the given routing key.
 type Publisher interface {
@@ -24,8 +37,9 @@ type Publisher interface {
 // It provides methods to handle order placement requests.
 type Server struct {
 	counterv1.UnimplementedCounterServiceServer
-	pub Publisher
-	log logger.Logger
+	menu Menu
+	pub  Publisher
+	log  logger.Logger
 }
 
 var _ counterv1.CounterServiceServer = (*Server)(nil)
@@ -33,15 +47,17 @@ var _ counterv1.CounterServiceServer = (*Server)(nil)
 // NewServer creates a new instance of the gRPC server for the counter service.
 // It initializes the server with the provided publisher and logger.
 // Parameters:
+//   - m: The menu instance used to look up item prices.
 //   - pub: The publisher instance used to send messages to the order exchange.
 //   - log: The logger to be used for logging within the server.
 //
 // Returns:
 //   - A pointer to a Server instance.
-func NewServer(pub Publisher, log logger.Logger) *Server {
+func NewServer(m Menu, pub Publisher, log logger.Logger) *Server {
 	return &Server{
-		pub: pub,
-		log: log,
+		menu: m,
+		pub:  pub,
+		log:  log,
 	}
 }
 
@@ -76,36 +92,44 @@ func (s *Server) PlaceOrder(ctx context.Context, req *counterv1.PlaceOrderReques
 		return nil, status.Error(codes.InvalidArgument, "order has no items")
 	}
 
-	placeAt := time.Now()
-	for _, part := range []struct {
-		key   string
-		items []string
-	}{
-		{event.BaristaOrderKey, barista},
-		{event.KitchenOrderKey, kitchen},
-	} {
-		if len(part.items) == 0 {
-			continue
-		}
+	prices, err := s.prices(ctx, slices.Concat(barista, kitchen))
+	if err != nil {
+		return nil, err
+	}
 
-		body, err := json.Marshal(event.OrderPlaced{
-			OrderSource:     req.GetOrderSource().String(),
-			Location:        req.GetLocation().String(),
-			LoyaltyMemberID: req.GetLoyaltyMemberId(),
-			Items:           part.items,
-			PlacedAt:        placeAt,
-		})
-		if err != nil {
-			return nil, status.Error(codes.Internal, "encode order")
+	order := entity.NewOrder(req.GetOrderSource().String(), req.GetLocation().String(), req.GetLoyaltyMemberId())
+	for _, part := range []struct {
+		station entity.Station
+		items   []string
+	}{
+		{entity.Barista, barista},
+		{entity.Kitchen, kitchen},
+	} {
+		for _, item := range part.items {
+			if err := order.AddLineItem(item, prices[item], part.station); err != nil {
+				s.log.Error("add line item", "order_id", order.ID, "error", err)
+				return nil, status.Error(codes.Internal, "create order")
+			}
 		}
-		err = s.pub.Publish(ctx, part.key, body)
+	}
+
+	for _, e := range order.Events() {
+		body, err := json.Marshal(e)
 		if err != nil {
-			s.log.Error("publish order", "routing_key", part.key, "error", err)
+			s.log.Error("marshal event", "order_id", order.ID, "error", err)
+			return nil, status.Error(codes.Internal, "encode event")
+		}
+		if err := s.pub.Publish(ctx, e.RoutingKey(), body); err != nil {
+			s.log.Error("publish event", "order_id", order.ID, "routing_key", e.RoutingKey(), "error", err)
 			return nil, status.Error(codes.Unavailable, "order queue is unavailable")
 		}
 	}
 
-	return &counterv1.PlaceOrderResponse{}, nil
+	s.log.Info("order placed", "order_id", order.ID, "items", len(order.LineItems()), "total", order.Total())
+	return &counterv1.PlaceOrderResponse{
+		OrderId: order.ID.String(),
+		Total:   order.Total(),
+	}, nil
 }
 
 func itemNames(items []*counterv1.OrderItem) ([]string, bool) {
@@ -117,4 +141,20 @@ func itemNames(items []*counterv1.OrderItem) ([]string, bool) {
 		names = append(names, item.GetItemType())
 	}
 	return names, true
+}
+
+func (s *Server) prices(ctx context.Context, names []string) (map[string]float64, error) {
+	ctx, cancel := context.WithTimeout(ctx, menuTimeout)
+	defer cancel()
+
+	prices, err := s.menu.Prices(ctx, names)
+	if errors.Is(err, menu.ErrUnknownItem) {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if err != nil {
+		s.log.Error("look up prices", "error", err)
+		return nil, status.Error(codes.Unavailable, "menu is unavailable")
+	}
+
+	return prices, nil
 }

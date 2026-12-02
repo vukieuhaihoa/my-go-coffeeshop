@@ -24,7 +24,12 @@ message PlaceOrderRequest {
   repeated OrderItem kitchen_items = 5;
 }
 
-message PlaceOrderResponse {}
+message PlaceOrderResponse {
+  // order_id là mã của order vừa tạo, dùng để hỏi lại trạng thái order sau này.
+  string order_id = 1;
+  // total là tổng tiền của order, dùng để hiển thị cho khách hàng.
+  double total = 2;
+}
 
 // OrderItem là một món trong order, gọi theo tên như product: "LATTE", "CROISSANT".
 message OrderItem {

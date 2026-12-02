@@ -262,6 +262,7 @@ type Item struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Type          int32                  `protobuf:"varint,1,opt,name=type,proto3" json:"type,omitempty"`
 	Price         float64                `protobuf:"fixed64,2,opt,name=price,proto3" json:"price,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -310,6 +311,13 @@ func (x *Item) GetPrice() float64 {
 	return 0
 }
 
+func (x *Item) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
 var File_coffeeshop_product_v1_product_proto protoreflect.FileDescriptor
 
 const file_coffeeshop_product_v1_product_proto_rawDesc = "" +
@@ -328,10 +336,11 @@ const file_coffeeshop_product_v1_product_proto_rawDesc = "" +
 	"\n" +
 	"item_types\x18\x01 \x01(\tR\titemTypes\"K\n" +
 	"\x16GetItemsByTypeResponse\x121\n" +
-	"\x05items\x18\x01 \x03(\v2\x1b.coffeeshop.product.v1.ItemR\x05items\"0\n" +
+	"\x05items\x18\x01 \x03(\v2\x1b.coffeeshop.product.v1.ItemR\x05items\"D\n" +
 	"\x04Item\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\x05R\x04type\x12\x14\n" +
-	"\x05price\x18\x02 \x01(\x01R\x05price2\xb3\x02\n" +
+	"\x05price\x18\x02 \x01(\x01R\x05price\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name2\xb3\x02\n" +
 	"\x0eProductService\x12\x83\x01\n" +
 	"\fGetItemTypes\x12*.coffeeshop.product.v1.GetItemTypesRequest\x1a+.coffeeshop.product.v1.GetItemTypesResponse\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/api/item-types\x12\x9a\x01\n" +
 	"\x0eGetItemsByType\x12,.coffeeshop.product.v1.GetItemsByTypeRequest\x1a-.coffeeshop.product.v1.GetItemsByTypeResponse\"+\x82\xd3\xe4\x93\x02%\x12#/v1/api/items-by-types/{item_types}B\xf0\x01\n" +

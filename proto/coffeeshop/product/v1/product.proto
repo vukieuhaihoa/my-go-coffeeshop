@@ -43,4 +43,5 @@ message GetItemsByTypeResponse {
 message Item {
   int32 type = 1;
   double price = 2;
+  string name = 3;
 }

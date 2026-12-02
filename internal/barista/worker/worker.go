@@ -1,10 +1,13 @@
-// Package worker makes the drinks of an order.
+// Package worker makes the drinks that the counter asks for.
 package worker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
@@ -30,25 +33,23 @@ func New(log logger.Logger, brewTime time.Duration) *Barista {
 	}
 }
 
-// Handle processes an order.
+// Handle makes the one drink that a BaristaOrdered event asks for.
 // Parameters:
-//   - body: The raw message body containing the order.
+//   - body: The raw message body containing the event.
 //
 // Returns:
-//   - An error if the order cannot be processed.
+//   - An error if the event cannot be decoded or does not say what to make.
 func (b *Barista) Handle(body []byte) error {
-	var o event.OrderPlaced
-	if err := json.Unmarshal(body, &o); err != nil {
-		return fmt.Errorf("decode order: %w", err)
+	var e event.BaristaOrdered
+	if err := json.Unmarshal(body, &e); err != nil {
+		return fmt.Errorf("decode event: %w", err)
 	}
 
-	if len(o.Items) == 0 {
-		return fmt.Errorf("order has no items")
+	if e.OrderID == uuid.Nil || e.ItemType == "" {
+		return errors.New("event has no order ID or item type")
 	}
 
-	for _, item := range o.Items {
-		time.Sleep(b.brewTime)
-		b.log.Info("drink ready", "item", item, "location", o.Location)
-	}
+	time.Sleep(b.brewTime)
+	b.log.Info("drink ready", "order_id", e.OrderID, "item", e.ItemType, "location", e.Location)
 	return nil
 }

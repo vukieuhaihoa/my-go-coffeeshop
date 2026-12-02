@@ -10,12 +10,14 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/reflection"
 
 	"github.com/vukieuhaihoa/my-go-coffeeshop/cmd/counter/config"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/grpcapi"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/publisher"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/grpcserver"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
@@ -80,8 +82,18 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		return fmt.Errorf("create publisher: %w", err)
 	}
 
+	productConn, err := grpc.NewClient(app.cfg.ProductAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return fmt.Errorf("create product client: %w", err)
+	}
+	defer func() {
+		if cerr := productConn.Close(); cerr != nil {
+			app.log.Error("failed to close gRPC connection", "upstream", "product", "error", cerr)
+		}
+	}()
+
 	srv := grpcserver.New(app.log)
-	counterv1.RegisterCounterServiceServer(srv, grpcapi.NewServer(pub, app.log))
+	counterv1.RegisterCounterServiceServer(srv, grpcapi.NewServer(menu.NewClient(productConn), pub, app.log))
 
 	// ① Health: cho người khác hỏi "còn làm việc được không?"
 	hs := health.NewServer()

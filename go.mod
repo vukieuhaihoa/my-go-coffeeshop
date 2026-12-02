@@ -3,6 +3,7 @@ module github.com/vukieuhaihoa/my-go-coffeeshop
 go 1.27.3
 
 require (
+	github.com/google/uuid v1.6.0
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.33.0
 	github.com/ilyakaznacheev/cleanenv v1.5.0
 	github.com/rabbitmq/amqp091-go v1.17.0
