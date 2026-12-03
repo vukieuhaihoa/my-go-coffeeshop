@@ -328,7 +328,6 @@ func TestPlaceOrderSavesBeforePublishing(t *testing.T) {
 	if orders.sentAtSave != 0 {
 		t.Errorf("expected 0 messages sent at save, got %d", orders.sentAtSave)
 	}
-	// TODO: orders.hasDeadline, và time.Until(orders.deadline) <= saveTimeout
 	if !orders.hasDeadline {
 		t.Fatal("expected orders to have a deadline, got none")
 	}

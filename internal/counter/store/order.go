@@ -69,7 +69,7 @@ func (r *Orders) Save(ctx context.Context, o *entity.Order) error {
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit : %w", err)
+		return fmt.Errorf("commit: %w", err)
 	}
 
 	return nil

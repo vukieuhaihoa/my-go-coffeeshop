@@ -27,7 +27,6 @@ func TestOpenGivesUpAfterAttempts(t *testing.T) {
 		_ = db.Close()
 		t.Fatal("expected an error, got nil")
 	}
-	// TODO: time.Since(start) dưới 1 giây
 
 	if !strings.Contains(err.Error(), "connection refused") {
 		t.Errorf("expected error to contain 'connection refused', got %q", err.Error())
