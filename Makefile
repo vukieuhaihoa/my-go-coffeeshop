@@ -55,6 +55,7 @@ test:
 # cần RabbitMQ và Postgres đang chạy, và đã có bảng:
 # docker compose up -d --wait rabbitmq postgres && make db-schema
 test-integration:
+	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/ ./internal/counter/store/
 	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/counter/app/
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/barista/app/
