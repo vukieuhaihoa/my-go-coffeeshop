@@ -27,7 +27,6 @@ func TestOpenGivesUpAfterAttempts(t *testing.T) {
 		_ = db.Close()
 		t.Fatal("expected an error, got nil")
 	}
-	// TODO: time.Since(start) dưới 1 giây
 
 	if !strings.Contains(err.Error(), "connection refused") {
 		t.Errorf("expected error to contain 'connection refused', got %q", err.Error())
@@ -49,11 +48,11 @@ func TestOpenStopsWhenContextIsDone(t *testing.T) {
 		t.Fatalf("create logger: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
 	start := time.Now()
-	db, err := Open(ctx, deadURL, WithRetry(10, 100*time.Millisecond), WithLogger(lg))
+	db, err := Open(ctx, deadURL, WithRetry(10, time.Second), WithLogger(lg))
 	if err == nil {
 		_ = db.Close()
 		t.Fatal("expected an error, got nil")
