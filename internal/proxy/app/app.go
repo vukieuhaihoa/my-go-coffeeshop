@@ -51,6 +51,7 @@ func New(cfg *config.Config, log logger.Logger) *App {
 // Returns:
 //   - An error if there was an issue running the application.
 func (app *App) Run(ctx context.Context, lis net.Listener) error {
+	// ------------- setup gRPC clients for upstream services -------------
 	productConn, err := grpc.NewClient(app.cfg.ProductAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return fmt.Errorf("create product client: %w", err)
@@ -62,7 +63,9 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		return fmt.Errorf("create counter client: %w", err)
 	}
 	defer app.closeConn("counter", counterConn)
+	// ------------- end of setup gRPC clients for upstream services -------------
 
+	// ------------- setup HTTP server with gateway -------------
 	gw, err := gateway.New(ctx, productConn, counterConn)
 	if err != nil {
 		return fmt.Errorf("create gateway: %w", err)
@@ -87,8 +90,11 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		IdleTimeout:       120 * time.Second,
 		// MaxHeaderBytes:   1 << 20, // 1 MB
 	}
+	// ------------- end of setup HTTP server with gateway -------------
 
 	g, gctx := errgroup.WithContext(ctx)
+
+	// ------------- run HTTP server -------------
 	g.Go(func() error {
 		app.log.Info("starting HTTP server", "address", lis.Addr().String(), "app", app.cfg.Name, "version", app.cfg.Version)
 		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -96,7 +102,9 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		}
 		return nil
 	})
+	// ------------- end of run HTTP server -------------
 
+	// ------------- graceful shutdown -------------
 	g.Go(func() error {
 		<-gctx.Done()
 		app.log.Info("shutting down", "reason", context.Cause(gctx))
@@ -107,6 +115,7 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		}
 		return nil
 	})
+	// ------------- end of graceful shutdown -------------
 
 	if err := g.Wait(); err != nil {
 		return fmt.Errorf("run error: %w", err)

@@ -19,8 +19,10 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/publisher"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/store"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/grpcserver"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -58,9 +60,10 @@ func New(cfg *config.Config, log logger.Logger) *App {
 // Returns:
 //   - An error if the service fails to start or run.
 func (app *App) Run(ctx context.Context, lis net.Listener) error {
+	// ------------- setup RabbitMQ connection -------------
 	props := amqp.NewConnectionProperties()
 	props.SetClientConnectionName(app.cfg.Name)
-	conn, err := amqp.DialConfig(app.cfg.URL, amqp.Config{Properties: props})
+	conn, err := amqp.DialConfig(app.cfg.RabbitMQ.URL, amqp.Config{Properties: props})
 	if err != nil {
 		return fmt.Errorf("connect rabbitmq: %w", err)
 	}
@@ -81,7 +84,25 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 	if err != nil {
 		return fmt.Errorf("create publisher: %w", err)
 	}
+	// ------------- end of setup RabbitMQ connection -------------
 
+	// ------------- setup database connection -------------
+	db, err := postgres.Open(ctx, app.cfg.Postgres.URL,
+		postgres.WithMaxOpenConns(app.cfg.MaxOpenConns),
+		postgres.WithLogger(app.log),
+	)
+	if err != nil {
+		return fmt.Errorf("connect postgres: %w", err)
+	}
+	defer func() {
+		if cerr := db.Close(); cerr != nil {
+			app.log.Error("close postgres connection", "error", cerr)
+		}
+	}()
+	app.log.Info("connected to postgres", "max_open_conns", app.cfg.MaxOpenConns)
+	// ------------- end of setup database connection -------------
+
+	// ------------- setup gRPC client for product service -------------
 	productConn, err := grpc.NewClient(app.cfg.ProductAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return fmt.Errorf("create product client: %w", err)
@@ -91,9 +112,11 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 			app.log.Error("failed to close gRPC connection", "upstream", "product", "error", cerr)
 		}
 	}()
+	// ------------- end of setup gRPC client for product service -------------
 
+	// ------------- setup gRPC server -------------
 	srv := grpcserver.New(app.log)
-	counterv1.RegisterCounterServiceServer(srv, grpcapi.NewServer(menu.NewClient(productConn), pub, app.log))
+	counterv1.RegisterCounterServiceServer(srv, grpcapi.NewServer(menu.NewClient(productConn), store.NewOrders(db), pub, app.log))
 
 	// ① Health: cho người khác hỏi "còn làm việc được không?"
 	hs := health.NewServer()
@@ -105,8 +128,10 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 
 	// ② Reflection: cho người khác hỏi "có những API nào?"
 	reflection.Register(srv)
+	// ------------- end of setup gRPC server -------------
 
 	g, gctx := errgroup.WithContext(ctx)
+	// ------------- run gRPC server -------------
 	g.Go(func() error {
 		app.log.Info("gRPC server is listening",
 			"address", lis.Addr().String(),
@@ -118,7 +143,9 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		}
 		return nil
 	})
+	// ------------- end of run gRPC server -------------
 
+	// ------------- monitor RabbitMQ connection and channel -------------
 	g.Go(func() error {
 		select {
 		case <-gctx.Done():
@@ -129,7 +156,9 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 			return fmt.Errorf("rabbitmq channel closed: %w", amqpErr)
 		}
 	})
+	// ------------- end of monitor RabbitMQ connection and channel -------------
 
+	// ------------- graceful shutdown -------------
 	g.Go(func() error {
 		<-gctx.Done()
 		app.log.Info("shutting down", "reason", context.Cause(gctx))
@@ -137,6 +166,7 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		hs.Shutdown()
 		return grpcserver.GracefulStop(srv, shutdownTimeout)
 	})
+	// ------------- end of graceful shutdown -------------
 
 	if err := g.Wait(); err != nil {
 		return fmt.Errorf("application run: %w", err)

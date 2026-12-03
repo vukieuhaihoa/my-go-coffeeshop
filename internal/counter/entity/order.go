@@ -29,11 +29,26 @@ type Order struct {
 // NewOrder returns an empty order with a new ID.
 func NewOrder(orderSource, location, loyaltyMemberID string) *Order {
 	return &Order{
-		ID:              uuid.New(),
+		ID:              newID(),
 		OrderSource:     orderSource,
 		Location:        location,
 		LoyaltyMemberID: loyaltyMemberID,
-		PlacedAt:        time.Now(),
+		// PostgreSQL keeps microseconds. Dropping the rest now means a saved order reads back equal.
+		PlacedAt: time.Now().UTC().Truncate(time.Microsecond),
+	}
+}
+
+// RestoreOrder rebuilds an order that was saved before, from what a repository read back.
+// It keeps the IDs it is given and records no events: nothing new happened to the order.
+// Only repositories should call it; everyone else creates orders with NewOrder.
+func RestoreOrder(id uuid.UUID, orderSource, location, loyaltyMemberID string, placedAt time.Time, items []LineItem) *Order {
+	return &Order{
+		ID:              id,
+		OrderSource:     orderSource,
+		Location:        location,
+		LoyaltyMemberID: loyaltyMemberID,
+		PlacedAt:        placedAt,
+		lineItems:       slices.Clone(items),
 	}
 }
 
@@ -47,7 +62,7 @@ func (o *Order) AddLineItem(itemType string, price float64, station Station) err
 	}
 
 	item := LineItem{
-		ID:       uuid.New(),
+		ID:       newID(),
 		ItemType: itemType,
 		Price:    price,
 		Station:  station,
@@ -95,4 +110,10 @@ func (o *Order) Total() float64 {
 		total += item.Price
 	}
 	return total
+}
+
+// newID returns a version 7 UUID: it starts with the time, so IDs made later sort after IDs made earlier.
+func newID() uuid.UUID {
+	// NewV7 fails only if the system cannot give random bytes. Since Go 1.24 crypto/rand never fails.
+	return uuid.Must(uuid.NewV7())
 }

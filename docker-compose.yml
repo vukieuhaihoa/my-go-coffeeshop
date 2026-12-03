@@ -65,9 +65,14 @@ services:
     environment:
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
       PRODUCT_ADDR: product:5001
+      # compose lấy ${...} từ file .env cạnh docker-compose.yml
+      DATABASE_URL: postgres://${POSTGRES_USER}@postgres:5432/${POSTGRES_DB}?sslmode=disable&application_name=counter
+      PGPASSWORD: ${POSTGRES_PASSWORD}
     ports:
       - "5002:5002"
     depends_on:
+      postgres:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
       product:

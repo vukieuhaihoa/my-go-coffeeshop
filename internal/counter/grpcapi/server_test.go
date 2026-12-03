@@ -15,10 +15,34 @@ import (
 
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
+
+// fakeOrders keeps saved orders in memory.
+// If pub is set, it also remembers how many messages had been published when Save was called.
+type fakeOrders struct {
+	saved       []*entity.Order
+	err         error
+	deadline    time.Time
+	hasDeadline bool
+	pub         *spyPublisher
+	sentAtSave  int
+}
+
+func (f *fakeOrders) Save(ctx context.Context, o *entity.Order) error {
+	f.deadline, f.hasDeadline = ctx.Deadline()
+	if f.pub != nil {
+		f.sentAtSave = len(f.pub.sent)
+	}
+	if f.err != nil {
+		return f.err
+	}
+	f.saved = append(f.saved, o)
+	return nil
+}
 
 // fakeMenu answers Prices from a map and remembers what it was asked.
 type fakeMenu struct {
@@ -69,20 +93,22 @@ func items(names ...string) []*counterv1.OrderItem {
 	return result
 }
 
-func newServer(t *testing.T, m Menu, pub Publisher) *Server {
+func newServer(t *testing.T, m Menu, orders OrderRepository, pub Publisher) *Server {
 	t.Helper()
 	log, err := logger.NewSlogLogger(io.Discard, "DEBUG")
 	if err != nil {
 		t.Fatalf("create logger: %v", err)
 	}
 
-	return NewServer(m, pub, log)
+	return NewServer(m, orders, pub, log)
 }
 
 func TestPlaceOrderPublishesOneEventPerItem(t *testing.T) {
 	m := newMenu()
 	pub := &spyPublisher{}
-	res, err := newServer(t, m, pub).PlaceOrder(context.Background(), &counterv1.PlaceOrderRequest{
+	orders := &fakeOrders{pub: pub}
+
+	res, err := newServer(t, m, orders, pub).PlaceOrder(context.Background(), &counterv1.PlaceOrderRequest{
 		OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
 		Location:     commonv1.Location_LOCATION_ATLANTA,
 		BaristaItems: items("LATTE", "ESPRESSO"),
@@ -100,6 +126,12 @@ func TestPlaceOrderPublishesOneEventPerItem(t *testing.T) {
 	}
 	if len(pub.sent) != 3 {
 		t.Fatalf("expected 3 messages to be published, got %d", len(pub.sent))
+	}
+	if len(orders.saved) != 1 {
+		t.Fatalf("expected 1 order to be saved, got %d", len(orders.saved))
+	}
+	if orders.saved[0].ID.String() != orderID {
+		t.Errorf("expected saved order ID %s, got %s", orderID, orders.saved[0].ID)
 	}
 
 	if !slices.Equal(m.asked, []string{"LATTE", "ESPRESSO", "CROISSANT"}) {
@@ -137,10 +169,11 @@ func TestPlaceOrderPublishesOneEventPerItem(t *testing.T) {
 func TestPlaceOrderGivesTheMenuADeadline(t *testing.T) {
 	m := newMenu()
 	pub := &spyPublisher{}
+	orders := &fakeOrders{pub: pub}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	_, err := newServer(t, m, pub).PlaceOrder(ctx, &counterv1.PlaceOrderRequest{
+	_, err := newServer(t, m, orders, pub).PlaceOrder(ctx, &counterv1.PlaceOrderRequest{
 		OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
 		Location:     commonv1.Location_LOCATION_ATLANTA,
 		BaristaItems: items("LATTE"),
@@ -159,11 +192,13 @@ func TestPlaceOrderGivesTheMenuADeadline(t *testing.T) {
 
 func TestPlaceOrderErrors(t *testing.T) {
 	tests := []struct {
-		name     string
-		modify   func(*counterv1.PlaceOrderRequest)
-		pubErr   error
-		menuErr  error
-		wantCode codes.Code
+		name      string
+		modify    func(*counterv1.PlaceOrderRequest)
+		pubErr    error
+		menuErr   error
+		saveErr   error
+		wantSaved int
+		wantCode  codes.Code
 	}{
 		{
 			name: "no source",
@@ -193,14 +228,6 @@ func TestPlaceOrderErrors(t *testing.T) {
 				r.KitchenItems = items("")
 			},
 			wantCode: codes.InvalidArgument,
-		},
-		{
-			name: "broker down",
-			modify: func(_ *counterv1.PlaceOrderRequest) {
-				// không sửa request
-			},
-			pubErr:   errors.New("channel closed"),
-			wantCode: codes.Unavailable,
 		},
 		{
 			name:     "item not on the menu",
@@ -233,6 +260,17 @@ func TestPlaceOrderErrors(t *testing.T) {
 			},
 			wantCode: codes.InvalidArgument,
 		},
+		{
+			name:      "broker down",
+			pubErr:    errors.New("channel closed"),
+			wantCode:  codes.Unavailable,
+			wantSaved: 1,
+		},
+		{
+			name:     "store down",
+			saveErr:  errors.New("connection refused"),
+			wantCode: codes.Unavailable,
+		},
 	}
 
 	for _, tt := range tests {
@@ -241,6 +279,7 @@ func TestPlaceOrderErrors(t *testing.T) {
 			m.err = tt.menuErr
 
 			pub := &spyPublisher{err: tt.pubErr}
+			orders := &fakeOrders{pub: pub, err: tt.saveErr}
 			req := &counterv1.PlaceOrderRequest{
 				OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
 				Location:     commonv1.Location_LOCATION_ATLANTA,
@@ -251,7 +290,7 @@ func TestPlaceOrderErrors(t *testing.T) {
 				tt.modify(req)
 			}
 
-			_, err := newServer(t, m, pub).PlaceOrder(context.Background(), req)
+			_, err := newServer(t, m, orders, pub).PlaceOrder(context.Background(), req)
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -267,6 +306,33 @@ func TestPlaceOrderErrors(t *testing.T) {
 			if len(pub.sent) != 0 {
 				t.Errorf("published %d messages, want none", len(pub.sent))
 			}
+
+			if len(orders.saved) != tt.wantSaved {
+				t.Errorf("saved %d orders, want %d", len(orders.saved), tt.wantSaved)
+			}
 		})
+	}
+}
+
+func TestPlaceOrderSavesBeforePublishing(t *testing.T) {
+	pub := &spyPublisher{}
+	orders := &fakeOrders{pub: pub}
+	_, err := newServer(t, newMenu(), orders, pub).PlaceOrder(context.Background(), &counterv1.PlaceOrderRequest{
+		OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
+		Location:     commonv1.Location_LOCATION_ATLANTA,
+		BaristaItems: items("LATTE", "ESPRESSO"),
+	})
+	if err != nil {
+		t.Fatalf("place order: %v", err)
+	}
+	if orders.sentAtSave != 0 {
+		t.Errorf("expected 0 messages sent at save, got %d", orders.sentAtSave)
+	}
+	// TODO: orders.hasDeadline, và time.Until(orders.deadline) <= saveTimeout
+	if !orders.hasDeadline {
+		t.Fatal("expected orders to have a deadline, got none")
+	}
+	if left := time.Until(orders.deadline); left > saveTimeout {
+		t.Errorf("orders deadline is %v away, want at most %v", left, saveTimeout)
 	}
 }

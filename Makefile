@@ -4,6 +4,12 @@ COUNTER_CONFIG_PATH ?= cmd/counter/config.yml
 RABBITMQ_TEST_URL ?= amqp://guest:guest@localhost:5672/
 BARISTA_CONFIG_PATH ?= cmd/barista/config.yml
 
+# Mật khẩu Postgres chỉ nằm trong .env (không commit). Đọc .env để có POSTGRES_USER, POSTGRES_DB, POSTGRES_PASSWORD,
+# rồi đưa mật khẩu cho driver qua biến môi trường PGPASSWORD. Dấu - trước include: không có .env thì bỏ qua.
+-include .env
+export PGPASSWORD = $(POSTGRES_PASSWORD)
+POSTGRES_TEST_URL ?= postgres://$(POSTGRES_USER)@localhost:5432/$(POSTGRES_DB)?sslmode=disable
+
 .PHONY: run-barista build-barista
 run-barista:
 	go run ./cmd/barista/ -config $(BARISTA_CONFIG_PATH)
@@ -32,7 +38,7 @@ run-proxy:
 build-proxy:
 	go build -o bin/proxy ./cmd/proxy
 
-.PHONY: tidy lint fmt test test-integration
+.PHONY: tidy lint fmt test test-integration cover-integration
 tidy:
 	go mod tidy
 
@@ -46,10 +52,22 @@ fmt:
 test:
 	go test -v -race -cover ./...
 
-# cần RabbitMQ đang chạy: docker compose up -d rabbitmq
+# cần RabbitMQ và Postgres đang chạy, và đã có bảng:
+# docker compose up -d --wait rabbitmq postgres && make db-schema
 test-integration:
-	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/counter/app/
+	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/ ./internal/counter/store/
+	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./internal/counter/app/
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/barista/app/
+
+.PHONY: db-schema psql
+# tạo schema và các bảng của counter; chạy lại nhiều lần cũng được
+db-schema:
+	docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < db/counter/schema.sql
+
+# mở psql bên trong container postgres
+psql:
+	docker compose exec postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
 .PHONY: compose-up compose-down docker-build-product docker-compose-logs
 compose-up:
@@ -105,6 +123,6 @@ cover: clean-coverage
 		echo "✅ Coverage ($$total%) meets threshold ($(COVERAGE_THRESHOLD)%)"; \
 	fi
 
-# giống cover nhưng chạy cả integration test, cần RabbitMQ đang chạy
+# giống cover nhưng chạy cả integration test, cần RabbitMQ và Postgres đang chạy
 cover-integration:
-	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) $(MAKE) cover
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' $(MAKE) cover

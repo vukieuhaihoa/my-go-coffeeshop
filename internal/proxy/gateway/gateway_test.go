@@ -16,12 +16,18 @@ import (
 
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
 	counterapi "github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
 	productapi "github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
+
+// nopOrders accepts every order and keeps none.
+type nopOrders struct{}
+
+func (nopOrders) Save(context.Context, *entity.Order) error { return nil }
 
 // nopPublisher accepts every message and sends it nowhere.
 type nopPublisher struct{}
@@ -51,7 +57,7 @@ func newTestGateway(t *testing.T) http.Handler {
 
 	srv := grpc.NewServer()
 	productv1.RegisterProductServiceServer(srv, productapi.NewServer(catalog.New()))
-	counterv1.RegisterCounterServiceServer(srv, counterapi.NewServer(menu.NewClient(conn), nopPublisher{}, lg))
+	counterv1.RegisterCounterServiceServer(srv, counterapi.NewServer(menu.NewClient(conn), nopOrders{}, nopPublisher{}, lg))
 
 	go func() { _ = srv.Serve(ls) }()
 	t.Cleanup(srv.Stop)

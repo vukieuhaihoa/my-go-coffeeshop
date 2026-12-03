@@ -2,6 +2,7 @@ package entity
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -115,5 +116,45 @@ func TestNewOrderGivesEachOrderANewID(t *testing.T) {
 	order2 := NewOrder("ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id")
 	if order1.ID == order2.ID {
 		t.Errorf("expected different IDs, got %v and %v", order1.ID, order2.ID)
+	}
+}
+
+func TestNewOrderUsesVersion7IDs(t *testing.T) {
+	order := NewOrder("ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id")
+	if order.ID.Version() != 7 {
+		t.Errorf("expected version 7 UUID, got version %d", order.ID.Version())
+	}
+}
+
+func TestRestoreOrderKeepsIDsAndRecordsNoEvents(t *testing.T) {
+	lineItems := []LineItem{
+		{ID: uuid.New(), ItemType: "LATTE", Price: 4.5, Station: Barista},
+		{ID: uuid.New(), ItemType: "CROISSANT", Price: 3.25, Station: Kitchen},
+	}
+	order := RestoreOrder(uuid.New(), "ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id", time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC), lineItems)
+	if order.ID == uuid.Nil {
+		t.Fatal("expected order ID to be set")
+	}
+
+	if len(order.LineItems()) != 2 {
+		t.Fatalf("expected 2 line items, got %d", len(order.LineItems()))
+	}
+	if len(order.Events()) != 0 {
+		t.Fatalf("expected 0 events, got %d", len(order.Events()))
+	}
+	if !order.PlacedAt.Equal(time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)) {
+		t.Errorf("expected placed at 2026-12-01 09:30:00 UTC, got %v", order.PlacedAt)
+	}
+	if order.OrderSource != "ORDER_SOURCE_TEST" {
+		t.Errorf("expected order source ORDER_SOURCE_TEST, got %s", order.OrderSource)
+	}
+	if order.Location != "LOCATION_TEST" {
+		t.Errorf("expected location LOCATION_TEST, got %s", order.Location)
+	}
+	if order.LoyaltyMemberID != "loyalty-member-id" {
+		t.Errorf("expected loyalty member ID loyalty-member-id, got %s", order.LoyaltyMemberID)
+	}
+	if order.Total() != 7.75 {
+		t.Errorf("expected total 7.75, got %v", order.Total())
 	}
 }

@@ -18,6 +18,7 @@ type (
 		configs.RabbitMQ `yaml:"rabbitmq"`
 		configs.Log      `yaml:"logger"`
 		Upstream         `yaml:"upstream"`
+		configs.Postgres `yaml:"postgres"`
 	}
 
 	// Upstream holds the addresses of the gRPC services the counter calls.

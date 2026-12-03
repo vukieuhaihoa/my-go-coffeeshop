@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -20,11 +21,14 @@ import (
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/store"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/configs"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -52,8 +56,12 @@ func testConfig(url, exchange string) *config.Config {
 		Name:    "counter-test",
 		Version: "0.1.0",
 	}
-	cfg.URL = url
+	cfg.RabbitMQ.URL = url
 	cfg.Exchange = exchange
+
+	cfg.Postgres.URL = os.Getenv("POSTGRES_TEST_URL")
+	cfg.MaxOpenConns = 2
+
 	return cfg
 }
 
@@ -71,6 +79,30 @@ func newTestConn(t *testing.T, lis *bufconn.Listener) *grpc.ClientConn {
 	t.Cleanup(func() { _ = conn.Close() })
 
 	return conn
+}
+
+// loadOrder reads a placed order back from the database, and deletes it when the test ends.
+func loadOrder(t *testing.T, url, id string) *entity.Order {
+	t.Helper()
+	orderID, err := uuid.Parse(id)
+	if err != nil {
+		t.Fatalf("parse order ID %q: %v", id, err)
+	}
+
+	db, err := postgres.Open(context.Background(), url, postgres.WithRetry(1, 0))
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "DELETE FROM counter.orders WHERE id = $1", orderID)
+		_ = db.Close()
+	})
+
+	order, err := store.NewOrders(db).ByID(context.Background(), orderID)
+	if err != nil {
+		t.Fatalf("load order %s: %v", orderID, err)
+	}
+	return order
 }
 
 func TestRunFailsWithoutRabbitMQ(t *testing.T) {
@@ -94,6 +126,9 @@ func TestRunPublishesOrder(t *testing.T) {
 	if url == "" {
 		t.Skip("RABBITMQ_TEST_URL not set, skipping test")
 	}
+	if os.Getenv("POSTGRES_TEST_URL") == "" {
+		t.Skip("POSTGRES_TEST_URL not set, skipping test")
+	}
 
 	var buf bytes.Buffer
 	lg, err := logger.NewSlogLogger(&buf, "DEBUG")
@@ -104,7 +139,7 @@ func TestRunPublishesOrder(t *testing.T) {
 	cfg := testConfig(url, fmt.Sprintf("test.orders.%d", time.Now().UnixNano()))
 	cfg.ProductAddr = startProduct(t)
 
-	conn, err := amqp.Dial(cfg.URL)
+	conn, err := amqp.Dial(cfg.RabbitMQ.URL)
 	if err != nil {
 		t.Fatalf("connect to RabbitMQ: %v", err)
 	}
@@ -205,6 +240,11 @@ func TestRunPublishesOrder(t *testing.T) {
 		t.Fatal("no message received from RabbitMQ")
 	}
 
+	saved := loadOrder(t, cfg.Postgres.URL, res.GetOrderId())
+	if items := saved.LineItems(); len(items) != 1 || items[0].ItemType != "LATTE" {
+		t.Errorf("saved line items = %v, want one LATTE", items)
+	}
+
 	cancel()
 
 	select {
@@ -228,5 +268,38 @@ func TestRunPublishesOrder(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(logOutput), []byte("msg=bye")) {
 		t.Errorf("expected log output to contain 'msg=bye', got %s", logOutput)
+	}
+}
+
+func TestRunFailsWithoutPostgres(t *testing.T) {
+	url := os.Getenv("RABBITMQ_TEST_URL")
+	if url == "" {
+		t.Skip("RABBITMQ_TEST_URL not set, skipping test")
+	}
+
+	var buf bytes.Buffer
+	lg, err := logger.NewSlogLogger(&buf, "DEBUG")
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	cfg := testConfig(url, fmt.Sprintf("test.orders.%d", time.Now().UnixNano()))
+	cfg.ProductAddr = startProduct(t)
+	cfg.Postgres.URL = "postgres://postgres@127.0.0.1:1/postgres?sslmode=disable"
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	err = New(cfg, lg).Run(ctx, bufconn.Listen(1<<20))
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "connect postgres") {
+		t.Fatalf("expected error containing 'connect postgres', got %v", err)
+	}
+	t.Logf("Run: %v", err)
+	if time.Since(start) < 300*time.Millisecond {
+		t.Fatalf("expected Run to take at least 300ms, took %v", time.Since(start))
 	}
 }

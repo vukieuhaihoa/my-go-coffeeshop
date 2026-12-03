@@ -18,8 +18,19 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
 
-// menuTimeout is how long PlaceOrder waits for the product service.
-const menuTimeout = time.Second
+const (
+	// menuTimeout is how long PlaceOrder waits for the product service.
+	menuTimeout = time.Second
+
+	// saveTimeout is how long PlaceOrder waits for the database.
+	saveTimeout = 2 * time.Second
+)
+
+// OrderRepository keeps the orders the counter has taken.
+type OrderRepository interface {
+	// Save stores a new order with all its line items, or nothing at all.
+	Save(ctx context.Context, o *entity.Order) error
+}
 
 // Menu tells the price of the items the shop sells.
 // Prices returns an error wrapping menu.ErrUnknownItem if an item is not on the menu.
@@ -37,9 +48,10 @@ type Publisher interface {
 // It provides methods to handle order placement requests.
 type Server struct {
 	counterv1.UnimplementedCounterServiceServer
-	menu Menu
-	pub  Publisher
-	log  logger.Logger
+	menu   Menu
+	orders OrderRepository
+	pub    Publisher
+	log    logger.Logger
 }
 
 var _ counterv1.CounterServiceServer = (*Server)(nil)
@@ -48,16 +60,18 @@ var _ counterv1.CounterServiceServer = (*Server)(nil)
 // It initializes the server with the provided publisher and logger.
 // Parameters:
 //   - m: The menu instance used to look up item prices.
+//   - orders: The order repository used to save orders.
 //   - pub: The publisher instance used to send messages to the order exchange.
 //   - log: The logger to be used for logging within the server.
 //
 // Returns:
 //   - A pointer to a Server instance.
-func NewServer(m Menu, pub Publisher, log logger.Logger) *Server {
+func NewServer(m Menu, orders OrderRepository, pub Publisher, log logger.Logger) *Server {
 	return &Server{
-		menu: m,
-		pub:  pub,
-		log:  log,
+		menu:   m,
+		orders: orders,
+		pub:    pub,
+		log:    log,
 	}
 }
 
@@ -113,6 +127,10 @@ func (s *Server) PlaceOrder(ctx context.Context, req *counterv1.PlaceOrderReques
 		}
 	}
 
+	if err := s.save(ctx, order); err != nil {
+		return nil, err
+	}
+
 	for _, e := range order.Events() {
 		body, err := json.Marshal(e)
 		if err != nil {
@@ -157,4 +175,16 @@ func (s *Server) prices(ctx context.Context, names []string) (map[string]float64
 	}
 
 	return prices, nil
+}
+
+func (s *Server) save(ctx context.Context, o *entity.Order) error {
+	ctx, cancel := context.WithTimeout(ctx, saveTimeout)
+	defer cancel()
+
+	if err := s.orders.Save(ctx, o); err != nil {
+		s.log.Error("save order", "order_id", o.ID, "error", err)
+		return status.Error(codes.Unavailable, "order store is unavailable")
+	}
+
+	return nil
 }
