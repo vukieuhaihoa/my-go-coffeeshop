@@ -38,7 +38,7 @@ run-proxy:
 build-proxy:
 	go build -o bin/proxy ./cmd/proxy
 
-.PHONY: tidy lint fmt test test-integration
+.PHONY: tidy lint fmt test test-integration cover-integration
 tidy:
 	go mod tidy
 
@@ -57,7 +57,7 @@ test:
 test-integration:
 	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/ ./internal/counter/store/
 	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/
-	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/counter/app/
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./internal/counter/app/
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./internal/barista/app/
 
 .PHONY: db-schema psql
@@ -123,6 +123,6 @@ cover: clean-coverage
 		echo "✅ Coverage ($$total%) meets threshold ($(COVERAGE_THRESHOLD)%)"; \
 	fi
 
-# giống cover nhưng chạy cả integration test, cần RabbitMQ đang chạy
+# giống cover nhưng chạy cả integration test, cần RabbitMQ và Postgres đang chạy
 cover-integration:
-	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) $(MAKE) cover
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' $(MAKE) cover

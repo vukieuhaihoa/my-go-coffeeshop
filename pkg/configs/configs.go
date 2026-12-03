@@ -25,4 +25,11 @@ type (
 		URL      string `env-required:"true" yaml:"url" env:"RABBITMQ_URL" env-description:"The AMQP URL of RabbitMQ"`
 		Exchange string `yaml:"exchange" env:"RABBITMQ_EXCHANGE" env-default:"orders" env-description:"The topic exchange for order messages"`
 	}
+
+	// Postgres is how to reach the database.
+	// Keep the password out of URL: the driver reads it from the PGPASSWORD environment variable.
+	Postgres struct {
+		URL          string `env-required:"true" yaml:"url" env:"DATABASE_URL" env-description:"The URL of the PostgreSQL database"`
+		MaxOpenConns int    `yaml:"max_open_conns" env:"DATABASE_MAX_OPEN_CONNS" env-default:"10" env-description:"The most connections the pool opens at the same time"`
+	}
 )

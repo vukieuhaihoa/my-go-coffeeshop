@@ -13,5 +13,10 @@ rabbitmq:
 upstream:
   product_addr: localhost:5001
 
+postgres:
+  # không có mật khẩu: driver đọc từ biến môi trường PGPASSWORD (Makefile lấy từ .env)
+  url: postgres://postgres@localhost:5432/postgres?sslmode=disable&application_name=counter
+  max_open_conns: 10
+
 logger:
   log_level: debug
