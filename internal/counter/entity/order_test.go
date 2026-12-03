@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -131,9 +132,10 @@ func TestRestoreOrderKeepsIDsAndRecordsNoEvents(t *testing.T) {
 		{ID: uuid.New(), ItemType: "LATTE", Price: 4.5, Station: Barista},
 		{ID: uuid.New(), ItemType: "CROISSANT", Price: 3.25, Station: Kitchen},
 	}
-	order := RestoreOrder(uuid.New(), "ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id", time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC), lineItems)
-	if order.ID == uuid.Nil {
-		t.Fatal("expected order ID to be set")
+	id := uuid.New()
+	order := RestoreOrder(id, "ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id", time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC), lineItems)
+	if order.ID != id {
+		t.Fatalf("expected order ID %v, got %v", id, order.ID)
 	}
 
 	if len(order.LineItems()) != 2 {
@@ -142,6 +144,7 @@ func TestRestoreOrderKeepsIDsAndRecordsNoEvents(t *testing.T) {
 	if len(order.Events()) != 0 {
 		t.Fatalf("expected 0 events, got %d", len(order.Events()))
 	}
+
 	if !order.PlacedAt.Equal(time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)) {
 		t.Errorf("expected placed at 2026-12-01 09:30:00 UTC, got %v", order.PlacedAt)
 	}
@@ -156,5 +159,14 @@ func TestRestoreOrderKeepsIDsAndRecordsNoEvents(t *testing.T) {
 	}
 	if order.Total() != 7.75 {
 		t.Errorf("expected total 7.75, got %v", order.Total())
+	}
+
+	if !slices.Equal(order.LineItems(), lineItems) {
+		t.Errorf("expected line items %v, got %v", lineItems, order.LineItems())
+	}
+
+	lineItems[0].ItemType = "CHANGED"
+	if order.LineItems()[0].ItemType != "LATTE" {
+		t.Errorf("expected original line item to be unchanged, got %s", order.LineItems()[0].ItemType)
 	}
 }

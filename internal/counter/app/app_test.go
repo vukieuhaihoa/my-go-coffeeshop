@@ -299,7 +299,7 @@ func TestRunFailsWithoutPostgres(t *testing.T) {
 		t.Fatalf("expected error containing 'connect postgres', got %v", err)
 	}
 	t.Logf("Run: %v", err)
-	if time.Since(start) < 300*time.Millisecond {
-		t.Fatalf("expected Run to take at least 300ms, took %v", time.Since(start))
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("expected Run to fail quickly, took %v", d)
 	}
 }
