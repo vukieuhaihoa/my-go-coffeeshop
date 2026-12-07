@@ -16,7 +16,7 @@ import (
 
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 	counterapi "github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
@@ -27,7 +27,7 @@ import (
 // nopOrders accepts every order and keeps none.
 type nopOrders struct{}
 
-func (nopOrders) Save(context.Context, *entity.Order) error { return nil }
+func (nopOrders) Save(context.Context, *domain.Order) error { return nil }
 
 // nopPublisher accepts every message and sends it nowhere.
 type nopPublisher struct{}

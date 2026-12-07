@@ -1,5 +1,5 @@
-// Package entity holds the business objects of the counter: an order and its line items.
-package entity
+// Package domain holds the business objects of the counter: an order and its line items.
+package domain
 
 import (
 	"errors"

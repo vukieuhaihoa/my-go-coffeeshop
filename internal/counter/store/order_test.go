@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
 )
 
@@ -43,18 +43,18 @@ func deleteOrder(t *testing.T, db *sql.DB, id uuid.UUID) {
 }
 
 // newOrder creates a new order for testing, with no line items. It fails the test if it cannot be created.
-func newOrder(t *testing.T, loyaltyMemberID string) *entity.Order {
+func newOrder(t *testing.T, loyaltyMemberID string) *domain.Order {
 	t.Helper()
-	o := entity.NewOrder("ORDER_SOURCE_WEB", "LOCATION_ATLANTA", loyaltyMemberID)
-	err := o.AddLineItem("LATTE", 4.5, entity.Barista)
+	o := domain.NewOrder("ORDER_SOURCE_WEB", "LOCATION_ATLANTA", loyaltyMemberID)
+	err := o.AddLineItem("LATTE", 4.5, domain.Barista)
 	if err != nil {
 		t.Fatalf("add line item to order: %v", err)
 	}
-	err = o.AddLineItem("CAPPUCCINO", 4.5, entity.Barista)
+	err = o.AddLineItem("CAPPUCCINO", 4.5, domain.Barista)
 	if err != nil {
 		t.Fatalf("add line item to order: %v", err)
 	}
-	err = o.AddLineItem("CROISSANT", 3.25, entity.Kitchen)
+	err = o.AddLineItem("CROISSANT", 3.25, domain.Kitchen)
 	if err != nil {
 		t.Fatalf("add line item to order: %v", err)
 	}
@@ -131,9 +131,9 @@ func TestSaveIsAllOrNothing(t *testing.T) {
 	ctx := context.Background()
 
 	// The second item breaks the CHECK on station, after the order row is already written.
-	bad := entity.RestoreOrder(uuid.Must(uuid.NewV7()), "ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "",
-		time.Now(), []entity.LineItem{
-			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: entity.Barista},
+	bad := domain.RestoreOrder(uuid.Must(uuid.NewV7()), "ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "",
+		time.Now(), []domain.LineItem{
+			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: domain.Barista},
 			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: "bar"},
 		})
 	deleteOrder(t, db, bad.ID)

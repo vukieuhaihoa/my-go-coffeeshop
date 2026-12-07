@@ -10,7 +10,7 @@ import (
 
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/domain"
 )
 
 // Server implements the gRPC server for the product service.
@@ -99,7 +99,7 @@ func (s *Server) GetItemsByType(_ context.Context, req *productv1.GetItemsByType
 	return res, nil
 }
 
-func toProtoItemType(item entity.ItemType) *productv1.ItemType {
+func toProtoItemType(item domain.ItemType) *productv1.ItemType {
 	return &productv1.ItemType{
 		Name:  item.Name,
 		Type:  item.Type,
@@ -108,7 +108,7 @@ func toProtoItemType(item entity.ItemType) *productv1.ItemType {
 	}
 }
 
-func toProtoItem(item entity.ItemType) *productv1.Item {
+func toProtoItem(item domain.ItemType) *productv1.Item {
 	return &productv1.Item{
 		Type:  item.Type,
 		Price: item.Price,

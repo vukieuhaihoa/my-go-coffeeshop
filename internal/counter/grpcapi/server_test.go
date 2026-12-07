@@ -15,7 +15,7 @@ import (
 
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
@@ -24,7 +24,7 @@ import (
 // fakeOrders keeps saved orders in memory.
 // If pub is set, it also remembers how many messages had been published when Save was called.
 type fakeOrders struct {
-	saved       []*entity.Order
+	saved       []*domain.Order
 	err         error
 	deadline    time.Time
 	hasDeadline bool
@@ -32,7 +32,7 @@ type fakeOrders struct {
 	sentAtSave  int
 }
 
-func (f *fakeOrders) Save(ctx context.Context, o *entity.Order) error {
+func (f *fakeOrders) Save(ctx context.Context, o *domain.Order) error {
 	f.deadline, f.hasDeadline = ctx.Deadline()
 	if f.pub != nil {
 		f.sentAtSave = len(f.pub.sent)

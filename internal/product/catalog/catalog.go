@@ -4,20 +4,20 @@ package catalog
 import (
 	"slices"
 
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/domain"
 )
 
 // Catalog represents the product catalog, containing a list of item types and a map for quick lookup by name.
 type Catalog struct {
-	items    []entity.ItemType
-	itemsMap map[string]entity.ItemType
+	items    []domain.ItemType
+	itemsMap map[string]domain.ItemType
 }
 
 // New creates a new Catalog instance with predefined item types and initializes a map for quick lookup by name.
 // Returns:
 //   - A pointer to a Catalog instance.
 func New() *Catalog {
-	itemTypes := []entity.ItemType{
+	itemTypes := []domain.ItemType{
 		{
 			Name:  "CAPPUCCINO",
 			Type:  0,
@@ -79,7 +79,7 @@ func New() *Catalog {
 			Image: "img/CROISSANT_CHOCOLATE.png",
 		},
 	}
-	itemsMap := make(map[string]entity.ItemType)
+	itemsMap := make(map[string]domain.ItemType)
 	for _, item := range itemTypes {
 		itemsMap[item.Name] = item
 	}
@@ -92,7 +92,7 @@ func New() *Catalog {
 // All returns a copy of all item types in the catalog.
 // Returns:
 //   - A slice of ItemType containing all item types in the catalog.
-func (c *Catalog) All() []entity.ItemType {
+func (c *Catalog) All() []domain.ItemType {
 	return slices.Clone(c.items)
 }
 
@@ -103,7 +103,7 @@ func (c *Catalog) All() []entity.ItemType {
 // Returns:
 //   - A slice of ItemType containing the found item types.
 //   - A slice of strings containing the names of item types that were not found in the catalog.
-func (c *Catalog) GetByNames(names []string) (found []entity.ItemType, unknown []string) {
+func (c *Catalog) GetByNames(names []string) (found []domain.ItemType, unknown []string) {
 	for _, n := range names {
 		if item, ok := c.itemsMap[n]; ok {
 			found = append(found, item)

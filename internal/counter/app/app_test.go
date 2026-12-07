@@ -21,7 +21,7 @@ import (
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/store"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/grpcapi"
@@ -82,7 +82,7 @@ func newTestConn(t *testing.T, lis *bufconn.Listener) *grpc.ClientConn {
 }
 
 // loadOrder reads a placed order back from the database, and deletes it when the test ends.
-func loadOrder(t *testing.T, url, id string) *entity.Order {
+func loadOrder(t *testing.T, url, id string) *domain.Order {
 	t.Helper()
 	orderID, err := uuid.Parse(id)
 	if err != nil {
