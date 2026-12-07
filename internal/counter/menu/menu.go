@@ -3,7 +3,6 @@ package menu
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -12,10 +11,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 )
-
-// ErrUnknownItem is wrapped by the error of Prices when an item is not on the menu.
-var ErrUnknownItem = errors.New("not on the menu")
 
 // Client calls the product service over gRPC.
 type Client struct {
@@ -28,6 +25,7 @@ func NewClient(conn grpc.ClientConnInterface) *Client {
 }
 
 // Prices returns the price of every item in names, keyed by name.
+// If an item is not on the menu, the error wraps domain.ErrUnknownItem.
 func (c *Client) Prices(ctx context.Context, names []string) (map[string]float64, error) {
 	if len(names) == 0 {
 		return map[string]float64{}, nil
@@ -35,7 +33,7 @@ func (c *Client) Prices(ctx context.Context, names []string) (map[string]float64
 
 	res, err := c.api.GetItemsByType(ctx, &productv1.GetItemsByTypeRequest{ItemTypes: strings.Join(names, ",")})
 	if status.Code(err) == codes.InvalidArgument {
-		return nil, fmt.Errorf("%w: %s", ErrUnknownItem, status.Convert(err).Message())
+		return nil, fmt.Errorf("%w: %s", domain.ErrUnknownItem, status.Convert(err).Message())
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get items by type: %w", err)

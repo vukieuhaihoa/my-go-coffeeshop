@@ -14,7 +14,6 @@ import (
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
 
@@ -36,6 +35,7 @@ type OrderRepository interface {
 // Prices returns an error wrapping menu.ErrUnknownItem if an item is not on the menu.
 type Menu interface {
 	// Prices returns the price of every item in names, keyed by name.
+	// If an item is not on the menu, the error wraps domain.ErrUnknownItem.
 	Prices(ctx context.Context, names []string) (map[string]float64, error)
 }
 
@@ -166,7 +166,7 @@ func (s *Server) prices(ctx context.Context, names []string) (map[string]float64
 	defer cancel()
 
 	prices, err := s.menu.Prices(ctx, names)
-	if errors.Is(err, menu.ErrUnknownItem) {
+	if errors.Is(err, domain.ErrUnknownItem) {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if err != nil {

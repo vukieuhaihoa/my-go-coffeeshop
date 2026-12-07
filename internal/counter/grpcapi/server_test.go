@@ -16,7 +16,6 @@ import (
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
@@ -231,7 +230,7 @@ func TestPlaceOrderErrors(t *testing.T) {
 		},
 		{
 			name:     "item not on the menu",
-			menuErr:  fmt.Errorf("%w: unknown item types: [PHO]", menu.ErrUnknownItem),
+			menuErr:  fmt.Errorf("%w: unknown item types: [PHO]", domain.ErrUnknownItem),
 			wantCode: codes.InvalidArgument,
 		},
 		{
