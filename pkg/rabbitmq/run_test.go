@@ -14,6 +14,7 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/rabbitmq"
