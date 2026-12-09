@@ -18,9 +18,8 @@ type (
 		configs.Log      `yaml:"logger"`
 	}
 
-	// Barista configures the worker.
+	// Barista configures the worker. The queue is named after the exchange (see rabbitmq.NewTopology).
 	Barista struct {
-		Queue    string        `yaml:"queue" env:"BARISTA_QUEUE" env-default:"barista.orders" env-description:"The queue the baristas share"`
 		BrewTime time.Duration `yaml:"brew_time" env:"BREW_TIME" env-default:"2s" env-description:"How long one drink takes"`
 	}
 )

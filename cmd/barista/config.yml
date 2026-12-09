@@ -5,9 +5,9 @@ app:
 rabbitmq:
   url: amqp://guest:guest@localhost:5672/
   exchange: orders
+  connect_attempts: 10
 
 barista:
-  queue: barista.orders
   brew_time: 2s
 
 logger:
