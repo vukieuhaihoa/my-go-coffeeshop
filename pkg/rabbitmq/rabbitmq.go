@@ -89,11 +89,11 @@ func dial(ctx context.Context, url string, o options) (*amqp.Connection, error) 
 		if o.log != nil {
 			o.log.Warn("rabbitmq is not ready", "attempt", attempt, "retry_in", delay, "error", err)
 		}
-		delay = min(delay*2, o.maxRetryDelay)
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
 			return nil, fmt.Errorf("dial rabbitmq: %w", ctx.Err())
 		}
+		delay = min(delay*2, o.maxRetryDelay)
 	}
 }
