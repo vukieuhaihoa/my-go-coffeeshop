@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -21,7 +20,7 @@ import (
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/store"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/grpcapi"
@@ -29,6 +28,7 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/rabbitmq/rabbitmqtest"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -58,6 +58,7 @@ func testConfig(url, exchange string) *config.Config {
 	}
 	cfg.RabbitMQ.URL = url
 	cfg.Exchange = exchange
+	cfg.ConnectAttempts = 1
 
 	cfg.Postgres.URL = os.Getenv("POSTGRES_TEST_URL")
 	cfg.MaxOpenConns = 2
@@ -82,7 +83,7 @@ func newTestConn(t *testing.T, lis *bufconn.Listener) *grpc.ClientConn {
 }
 
 // loadOrder reads a placed order back from the database, and deletes it when the test ends.
-func loadOrder(t *testing.T, url, id string) *entity.Order {
+func loadOrder(t *testing.T, url, id string) *domain.Order {
 	t.Helper()
 	orderID, err := uuid.Parse(id)
 	if err != nil {
@@ -106,12 +107,19 @@ func loadOrder(t *testing.T, url, id string) *entity.Order {
 }
 
 func TestRunFailsWithoutRabbitMQ(t *testing.T) {
+	// Postgres opens first, so this test needs one.
+	if os.Getenv("POSTGRES_TEST_URL") == "" {
+		t.Skip("POSTGRES_TEST_URL not set, skipping test")
+	}
+
 	lg, err := logger.NewSlogLogger(io.Discard, "debug")
 	if err != nil {
 		t.Fatalf("Failed to create logger: %v", err)
 	}
 
-	cfg := testConfig("amqp://guest:guest@127.0.0.1:1/", "orders")
+	cfg := testConfig("amqp://127.0.0.1:1/", "orders")
+	cfg.ProductAddr = "127.0.0.1:1" // doesn't matter, just needs to be set
+
 	err = New(cfg, lg).Run(context.Background(), bufconn.Listen(1<<20))
 	if err == nil {
 		t.Fatalf("Expected error, but got nil")
@@ -122,7 +130,7 @@ func TestRunFailsWithoutRabbitMQ(t *testing.T) {
 }
 
 func TestRunPublishesOrder(t *testing.T) {
-	url := os.Getenv("RABBITMQ_TEST_URL")
+	url := rabbitmqtest.URL(t)
 	if url == "" {
 		t.Skip("RABBITMQ_TEST_URL not set, skipping test")
 	}
@@ -136,61 +144,10 @@ func TestRunPublishesOrder(t *testing.T) {
 		t.Fatalf("failed to create logger: %v", err)
 	}
 
-	cfg := testConfig(url, fmt.Sprintf("test.orders.%d", time.Now().UnixNano()))
+	ch := rabbitmqtest.Channel(t, url)
+	topo := rabbitmqtest.Topology(t, ch)
+	cfg := testConfig(url, topo.Exchange)
 	cfg.ProductAddr = startProduct(t)
-
-	conn, err := amqp.Dial(cfg.RabbitMQ.URL)
-	if err != nil {
-		t.Fatalf("connect to RabbitMQ: %v", err)
-	}
-	t.Cleanup(func() {
-		if cerr := conn.Close(); cerr != nil {
-			t.Logf("close connection: %v", cerr)
-		}
-	})
-
-	ch, err := conn.Channel()
-	if err != nil {
-		t.Fatalf("create channel: %v", err)
-	}
-	t.Cleanup(func() {
-		if cherr := ch.Close(); cherr != nil {
-			t.Logf("close channel: %v", cherr)
-		}
-	})
-
-	err = ch.ExchangeDeclare(cfg.Exchange, amqp.ExchangeTopic, true, false, false, false, nil)
-	if err != nil {
-		t.Fatalf("declare exchange: %v", err)
-	}
-
-	t.Cleanup(func() {
-		chErr := ch.ExchangeDelete(cfg.Exchange, false, false)
-		if chErr != nil {
-			t.Logf("delete exchange: %v", chErr)
-		}
-	})
-
-	queue, err := ch.QueueDeclare("", false, false, true, false, nil)
-	if err != nil {
-		t.Fatalf("declare queue: %v", err)
-	}
-	t.Cleanup(func() {
-		_, qErr := ch.QueueDelete(queue.Name, false, false, false)
-		if qErr != nil {
-			t.Logf("delete queue: %v", qErr)
-		}
-	})
-
-	qErr := ch.QueueBind(queue.Name, event.BaristaOrderKey, cfg.Exchange, false, nil)
-	if qErr != nil {
-		t.Fatalf("bind queue: %v", qErr)
-	}
-
-	msgs, err := ch.Consume(queue.Name, "", true, false, false, false, nil)
-	if err != nil {
-		t.Fatalf("consume messages: %v", err)
-	}
 
 	lis := bufconn.Listen(1 << 20)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -215,29 +172,25 @@ func TestRunPublishesOrder(t *testing.T) {
 		t.Fatalf("PlaceOrder: %v", err)
 	}
 
-	select {
-	case d := <-msgs:
-		if d.ContentType != "application/json" {
-			t.Fatalf("expected content type 'application/json', got '%s'", d.ContentType)
-		}
-		if d.DeliveryMode != amqp.Persistent {
-			t.Fatalf("expected delivery mode 'persistent', got '%d'", d.DeliveryMode)
-		}
+	d := rabbitmqtest.Receive(t, ch, topo.BaristaQueue)
+	if d.ContentType != "application/json" {
+		t.Fatalf("expected content type 'application/json', got '%s'", d.ContentType)
+	}
+	if d.DeliveryMode != amqp.Persistent {
+		t.Fatalf("expected delivery mode 'persistent', got '%d'", d.DeliveryMode)
+	}
 
-		var body event.BaristaOrdered
-		err := json.Unmarshal(d.Body, &body)
-		if err != nil {
-			t.Fatalf("failed to unmarshal message: %v", err)
-		}
+	var body event.BaristaOrdered
+	err = json.Unmarshal(d.Body, &body)
+	if err != nil {
+		t.Fatalf("failed to unmarshal message: %v", err)
+	}
 
-		if body.ItemType != "LATTE" {
-			t.Errorf("expected item type 'LATTE', got '%s'", body.ItemType)
-		}
-		if body.OrderID.String() != res.GetOrderId() {
-			t.Errorf("expected order ID '%s', got '%s'", res.GetOrderId(), body.OrderID.String())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no message received from RabbitMQ")
+	if body.ItemType != "LATTE" {
+		t.Errorf("expected item type 'LATTE', got '%s'", body.ItemType)
+	}
+	if body.OrderID.String() != res.GetOrderId() {
+		t.Errorf("expected order ID '%s', got '%s'", res.GetOrderId(), body.OrderID.String())
 	}
 
 	saved := loadOrder(t, cfg.Postgres.URL, res.GetOrderId())
@@ -272,19 +225,13 @@ func TestRunPublishesOrder(t *testing.T) {
 }
 
 func TestRunFailsWithoutPostgres(t *testing.T) {
-	url := os.Getenv("RABBITMQ_TEST_URL")
-	if url == "" {
-		t.Skip("RABBITMQ_TEST_URL not set, skipping test")
-	}
-
 	var buf bytes.Buffer
 	lg, err := logger.NewSlogLogger(&buf, "DEBUG")
 	if err != nil {
 		t.Fatalf("failed to create logger: %v", err)
 	}
 
-	cfg := testConfig(url, fmt.Sprintf("test.orders.%d", time.Now().UnixNano()))
-	cfg.ProductAddr = startProduct(t)
+	cfg := testConfig("amqp://127.0.0.1:1/", "orders")
 	cfg.Postgres.URL = "postgres://postgres@127.0.0.1:1/postgres?sslmode=disable"
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)

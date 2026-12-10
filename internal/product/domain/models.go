@@ -1,5 +1,5 @@
-// Package entity contains the data models for the product catalog.
-package entity
+// Package domain contains the data models for the product catalog.
+package domain
 
 // ItemType represents a type of item in the product catalog.
 type ItemType struct {

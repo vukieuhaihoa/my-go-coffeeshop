@@ -18,13 +18,12 @@ import (
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/publisher"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/store"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/grpcserver"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/rabbitmq"
 
-	amqp "github.com/rabbitmq/amqp091-go"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
@@ -60,32 +59,6 @@ func New(cfg *config.Config, log logger.Logger) *App {
 // Returns:
 //   - An error if the service fails to start or run.
 func (app *App) Run(ctx context.Context, lis net.Listener) error {
-	// ------------- setup RabbitMQ connection -------------
-	props := amqp.NewConnectionProperties()
-	props.SetClientConnectionName(app.cfg.Name)
-	conn, err := amqp.DialConfig(app.cfg.RabbitMQ.URL, amqp.Config{Properties: props})
-	if err != nil {
-		return fmt.Errorf("connect rabbitmq: %w", err)
-	}
-	defer func() {
-		if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, amqp.ErrClosed) {
-			app.log.Error("close rabbitmq connection", "error", cerr)
-		}
-	}()
-	connClosed := conn.NotifyClose(make(chan *amqp.Error, 1))
-
-	ch, err := conn.Channel()
-	if err != nil {
-		return fmt.Errorf("open channel: %w", err)
-	}
-	chClosed := ch.NotifyClose(make(chan *amqp.Error, 1))
-
-	pub, err := publisher.New(ch, app.cfg.Exchange)
-	if err != nil {
-		return fmt.Errorf("create publisher: %w", err)
-	}
-	// ------------- end of setup RabbitMQ connection -------------
-
 	// ------------- setup database connection -------------
 	db, err := postgres.Open(ctx, app.cfg.Postgres.URL,
 		postgres.WithMaxOpenConns(app.cfg.MaxOpenConns),
@@ -114,9 +87,20 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 	}()
 	// ------------- end of setup gRPC client for product service -------------
 
+	// ------------- setup RabbitMQ publisher -------------
+	topo := rabbitmq.NewTopology(app.cfg.Exchange)
+	pub := rabbitmq.NewPublisher(topo.Exchange)
+	// ------------- end of setup RabbitMQ publisher -------------
+
 	// ------------- setup gRPC server -------------
 	srv := grpcserver.New(app.log)
-	counterv1.RegisterCounterServiceServer(srv, grpcapi.NewServer(menu.NewClient(productConn), store.NewOrders(db), pub, app.log))
+	counterv1.RegisterCounterServiceServer(
+		srv,
+		grpcapi.NewServer(menu.NewClient(productConn),
+			store.NewOrders(db),
+			pub,
+			app.log),
+	)
 
 	// ① Health: cho người khác hỏi "còn làm việc được không?"
 	hs := health.NewServer()
@@ -131,42 +115,50 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 	// ------------- end of setup gRPC server -------------
 
 	g, gctx := errgroup.WithContext(ctx)
-	// ------------- run gRPC server -------------
+	// ------------- run RabbitMQ publisher -------------
+	// RabbitMQ: connect, and connect again whenever the connection is lost.
 	g.Go(func() error {
-		app.log.Info("gRPC server is listening",
-			"address", lis.Addr().String(),
-			"app", app.cfg.Name,
-			"version", app.cfg.Version,
+		err := rabbitmq.Run(gctx, app.cfg.RabbitMQ.URL, topo, pub.Session,
+			rabbitmq.WithName(app.cfg.Name),
+			rabbitmq.WithAttempts(app.cfg.ConnectAttempts),
+			rabbitmq.WithLogger(app.log),
 		)
-		if err := srv.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			return fmt.Errorf("gRPC server serve: %w", err)
+		if err != nil {
+			return fmt.Errorf("connect rabbitmq: %w", err)
 		}
 		return nil
 	})
-	// ------------- end of run gRPC server -------------
+	// ------------- end of run RabbitMQ publisher -------------
 
-	// ------------- monitor RabbitMQ connection and channel -------------
-	g.Go(func() error {
-		select {
-		case <-gctx.Done():
+	// Take no order before RabbitMQ is there: the events of the order could not be sent.
+	select {
+	case <-pub.Ready():
+		// ------------- run gRPC server -------------
+		g.Go(func() error {
+			app.log.Info("gRPC server is listening",
+				"address", lis.Addr().String(),
+				"app", app.cfg.Name,
+				"version", app.cfg.Version,
+			)
+			if err := srv.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+				return fmt.Errorf("gRPC server serve: %w", err)
+			}
 			return nil
-		case amqpErr := <-connClosed:
-			return fmt.Errorf("rabbitmq connection closed: %w", amqpErr)
-		case amqpErr := <-chClosed:
-			return fmt.Errorf("rabbitmq channel closed: %w", amqpErr)
-		}
-	})
-	// ------------- end of monitor RabbitMQ connection and channel -------------
+		})
+		// ------------- end of run gRPC server -------------
 
-	// ------------- graceful shutdown -------------
-	g.Go(func() error {
-		<-gctx.Done()
-		app.log.Info("shutting down", "reason", context.Cause(gctx))
+		// ------------- graceful shutdown -------------
+		g.Go(func() error {
+			<-gctx.Done()
+			app.log.Info("shutting down", "reason", context.Cause(gctx))
 
-		hs.Shutdown()
-		return grpcserver.GracefulStop(srv, shutdownTimeout)
-	})
-	// ------------- end of graceful shutdown -------------
+			hs.Shutdown()
+			return grpcserver.GracefulStop(srv, shutdownTimeout)
+		})
+		// ------------- end of graceful shutdown -------------
+
+	case <-gctx.Done():
+	}
 
 	if err := g.Wait(); err != nil {
 		return fmt.Errorf("application run: %w", err)

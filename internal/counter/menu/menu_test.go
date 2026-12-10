@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	productv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/product/v1"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/catalog"
 
 	productapi "github.com/vukieuhaihoa/my-go-coffeeshop/internal/product/grpcapi"
@@ -69,7 +70,7 @@ func TestPricesUnknownItem(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for unknown item, got nil")
 	}
-	if !errors.Is(err, ErrUnknownItem) {
+	if !errors.Is(err, domain.ErrUnknownItem) {
 		t.Fatalf("expected ErrUnknownItem, got %v", err)
 	}
 }
@@ -88,7 +89,7 @@ func TestPricesProductDown(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when product service is down, got nil")
 	}
-	if errors.Is(err, ErrUnknownItem) {
+	if errors.Is(err, domain.ErrUnknownItem) {
 		t.Fatalf("unexpected ErrUnknownItem, got %v", err)
 	}
 	if status.Code(err) != codes.Unavailable {

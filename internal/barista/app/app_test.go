@@ -4,19 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/vukieuhaihoa/my-go-coffeeshop/cmd/barista/config"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/rabbitmq/rabbitmqtest"
 )
 
 // syncBuffer is a bytes.Buffer that one goroutine can write while another one reads.
@@ -53,71 +53,53 @@ func waitForLog(t *testing.T, buf *syncBuffer, runErr <-chan error, want string)
 	}
 }
 
-func testConfig(url, exchange, queue string) *config.Config {
-	return &config.Config{
-		URL:      url,
-		Exchange: exchange,
-		Queue:    queue,
-		BrewTime: 0,
-	}
+func testConfig(url, exchange string) *config.Config {
+	cfg := &config.Config{}
+	cfg.Name = "barista-test"
+	cfg.URL = url
+	cfg.Exchange = exchange
+	cfg.ConnectAttempts = 1
+	return cfg
 }
 
 func TestRunFailsWithoutRabbitMQ(t *testing.T) {
-	buf := &syncBuffer{}
-	lg, err := logger.NewSlogLogger(buf, "debug")
+	lg, err := logger.NewSlogLogger(&syncBuffer{}, "debug")
 	if err != nil {
-		t.Fatalf("Failed to create logger: %v", err)
+		t.Fatalf("create logger: %v", err)
 	}
 
-	cfg := testConfig("amqp://guest:guest@localhost:5673/", "test-exchange", "test-queue")
-	err = New(cfg, lg).Run(context.Background())
+	err = New(testConfig("amqp://127.0.0.1:1/", "orders"), lg).Run(context.Background())
 	if err == nil {
-		t.Fatalf("Expected error, but got nil")
+		t.Fatal("Run without RabbitMQ: expected an error, got nil")
 	}
-	if !strings.Contains(err.Error(), "connect rabbitmq") {
-		t.Fatalf("Expected log containing 'connect rabbitmq', but got: %s", buf.String())
+	if !strings.Contains(err.Error(), "dial rabbitmq") {
+		t.Errorf("Run = %v, want an error containing %q", err, "dial rabbitmq")
 	}
 }
 
-func TestRunConsumesOrder(t *testing.T) {
-	url := os.Getenv("RABBITMQ_TEST_URL")
-	if url == "" {
-		t.Skip("RABBITMQ_TEST_URL not set, skipping test")
+func TestRunMakesADrinkOrderedBeforeItStarted(t *testing.T) {
+	url := rabbitmqtest.URL(t)
+	ch := rabbitmqtest.Channel(t, url)
+	topo := rabbitmqtest.Topology(t, ch)
+
+	// The order is sent before the barista starts. It waits in the barista queue,
+	// which exists because the topology is declared by whoever comes first.
+	orderID := uuid.New()
+	data := event.BaristaOrdered{
+		OrderID:    orderID,
+		LineItemID: uuid.New(),
+		ItemType:   "LATTE",
+		Location:   "LOCATION_ATLANTA",
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	suffix := time.Now().UnixNano()
-
-	cfg := testConfig(url, fmt.Sprintf("test.orders.%d", suffix), fmt.Sprintf("test.barista.%d", suffix))
-	conn, err := amqp.Dial(cfg.URL)
+	body, err := json.Marshal(data)
 	if err != nil {
-		t.Fatalf("connect to RabbitMQ: %v", err)
+		t.Fatalf("marshal event: %v", err)
 	}
-	t.Cleanup(func() {
-		if cerr := conn.Close(); cerr != nil {
-			t.Logf("close connection: %v", cerr)
-		}
-	})
-
-	ch, err := conn.Channel()
+	err = ch.PublishWithContext(context.Background(), topo.Exchange, event.BaristaOrderKey, false, false,
+		amqp.Publishing{ContentType: "application/json", Body: body})
 	if err != nil {
-		t.Fatalf("create channel: %v", err)
+		t.Fatalf("publish event: %v", err)
 	}
-	t.Cleanup(func() {
-		if cherr := ch.Close(); cherr != nil {
-			t.Logf("close channel: %v", cherr)
-		}
-	})
-
-	t.Cleanup(func() {
-		if _, err = ch.QueueDelete(cfg.Queue, false, false, false); err != nil {
-			t.Logf("delete queue: %v", err)
-		}
-		if err = ch.ExchangeDelete(cfg.Exchange, false, false); err != nil {
-			t.Logf("delete exchange: %v", err)
-		}
-	})
 
 	buf := &syncBuffer{}
 	lg, err := logger.NewSlogLogger(buf, "debug")
@@ -125,50 +107,33 @@ func TestRunConsumesOrder(t *testing.T) {
 		t.Fatalf("create logger: %v", err)
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	runErr := make(chan error, 1)
 	go func() {
-		runErr <- New(cfg, lg).Run(ctx)
+		runErr <- New(testConfig(url, topo.Exchange), lg).Run(ctx)
 	}()
 
-	waitForLog(t, buf, runErr, "waiting for orders")
-
-	orderID := uuid.New()
-
-	body, err := json.Marshal(event.BaristaOrdered{
-		OrderID:    orderID,
-		LineItemID: uuid.New(),
-		ItemType:   "LATTE",
-		Location:   "LOCATION_ATLANTA",
-	})
-	if err != nil {
-		t.Fatalf("marshal order: %v", err)
-	}
-
-	err = ch.PublishWithContext(ctx, cfg.Exchange, event.BaristaOrderKey, false, false, amqp.Publishing{
-		ContentType: "application/json",
-		Body:        body,
-	})
-	if err != nil {
-		t.Fatalf("publish order: %v", err)
-	}
-
 	waitForLog(t, buf, runErr, "drink ready")
-
 	cancel()
 
 	select {
 	case err := <-runErr:
 		if err != nil {
-			t.Fatalf("Run = %v, want nil", err)
+			t.Fatalf("Run returned with error: %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return after context cancellation")
+		t.Fatal("Run did not return within 2 seconds")
 	}
 
 	logs := buf.String()
-	for _, want := range []string{"item=LATTE", "shutting down", "msg=bye", "order_id=" + orderID.String()} {
-		if !strings.Contains(logs, want) {
-			t.Errorf("log does not contain %q:\n%s", want, logs)
-		}
+	if !strings.Contains(logs, "item=LATTE") {
+		t.Errorf("Log does not contain 'item=LATTE':\n%s", logs)
+	}
+	if !strings.Contains(logs, "order_id="+orderID.String()) {
+		t.Errorf("Log does not contain 'order_id="+orderID.String()+"':\n%s", logs)
+	}
+	if !strings.Contains(logs, "msg=bye") {
+		t.Errorf("Log does not contain 'msg=bye':\n%s", logs)
 	}
 }

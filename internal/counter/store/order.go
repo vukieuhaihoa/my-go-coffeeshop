@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 )
 
 // ErrOrderNotFound is returned by ByID when no order has the given ID.
@@ -48,7 +48,7 @@ ORDER BY id`
 )
 
 // Save stores a new order and its line items in one transaction: either all rows are written, or none.
-func (r *Orders) Save(ctx context.Context, o *entity.Order) error {
+func (r *Orders) Save(ctx context.Context, o *domain.Order) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -76,7 +76,7 @@ func (r *Orders) Save(ctx context.Context, o *entity.Order) error {
 }
 
 // ByID loads the order with the given ID. It returns an error wrapping ErrOrderNotFound if there is none.
-func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*entity.Order, error) {
+func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*domain.Order, error) {
 	var (
 		source, location string
 		loyalty          sql.NullString
@@ -96,9 +96,9 @@ func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*entity.Order, error) 
 	}
 	defer func() { _ = rows.Close() }()
 
-	var items []entity.LineItem
+	var items []domain.LineItem
 	for rows.Next() {
-		var item entity.LineItem
+		var item domain.LineItem
 		if err := rows.Scan(&item.ID, &item.ItemType, &item.Price, &item.Station); err != nil {
 			return nil, fmt.Errorf("scan line item of %s: %w", id, err)
 		}
@@ -108,5 +108,5 @@ func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*entity.Order, error) 
 		return nil, fmt.Errorf("read line items of %s: %w", id, err)
 	}
 
-	return entity.RestoreOrder(id, source, location, loyalty.String, placedAt, items), nil
+	return domain.RestoreOrder(id, source, location, loyalty.String, placedAt, items), nil
 }

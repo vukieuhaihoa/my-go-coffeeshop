@@ -22,8 +22,9 @@ type (
 
 	// RabbitMQ is how to reach the message broker and which exchange carries the orders.
 	RabbitMQ struct {
-		URL      string `env-required:"true" yaml:"url" env:"RABBITMQ_URL" env-description:"The AMQP URL of RabbitMQ"`
-		Exchange string `yaml:"exchange" env:"RABBITMQ_EXCHANGE" env-default:"orders" env-description:"The topic exchange for order messages"`
+		URL             string `env-required:"true" yaml:"url" env:"RABBITMQ_URL" env-description:"The AMQP URL of RabbitMQ"`
+		Exchange        string `yaml:"exchange" env:"RABBITMQ_EXCHANGE" env-default:"orders" env-description:"The topic exchange for order messages"`
+		ConnectAttempts int    `yaml:"connect_attempts" env:"RABBITMQ_CONNECT_ATTEMPTS" env-default:"10" env-description:"How many times to try connecting before giving up"`
 	}
 
 	// Postgres is how to reach the database.

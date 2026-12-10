@@ -13,8 +13,7 @@ import (
 
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/entity"
-	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
 
@@ -29,13 +28,14 @@ const (
 // OrderRepository keeps the orders the counter has taken.
 type OrderRepository interface {
 	// Save stores a new order with all its line items, or nothing at all.
-	Save(ctx context.Context, o *entity.Order) error
+	Save(ctx context.Context, o *domain.Order) error
 }
 
 // Menu tells the price of the items the shop sells.
 // Prices returns an error wrapping menu.ErrUnknownItem if an item is not on the menu.
 type Menu interface {
 	// Prices returns the price of every item in names, keyed by name.
+	// If an item is not on the menu, the error wraps domain.ErrUnknownItem.
 	Prices(ctx context.Context, names []string) (map[string]float64, error)
 }
 
@@ -111,13 +111,13 @@ func (s *Server) PlaceOrder(ctx context.Context, req *counterv1.PlaceOrderReques
 		return nil, err
 	}
 
-	order := entity.NewOrder(req.GetOrderSource().String(), req.GetLocation().String(), req.GetLoyaltyMemberId())
+	order := domain.NewOrder(req.GetOrderSource().String(), req.GetLocation().String(), req.GetLoyaltyMemberId())
 	for _, part := range []struct {
-		station entity.Station
+		station domain.Station
 		items   []string
 	}{
-		{entity.Barista, barista},
-		{entity.Kitchen, kitchen},
+		{domain.Barista, barista},
+		{domain.Kitchen, kitchen},
 	} {
 		for _, item := range part.items {
 			if err := order.AddLineItem(item, prices[item], part.station); err != nil {
@@ -166,7 +166,7 @@ func (s *Server) prices(ctx context.Context, names []string) (map[string]float64
 	defer cancel()
 
 	prices, err := s.menu.Prices(ctx, names)
-	if errors.Is(err, menu.ErrUnknownItem) {
+	if errors.Is(err, domain.ErrUnknownItem) {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if err != nil {
@@ -177,7 +177,7 @@ func (s *Server) prices(ctx context.Context, names []string) (map[string]float64
 	return prices, nil
 }
 
-func (s *Server) save(ctx context.Context, o *entity.Order) error {
+func (s *Server) save(ctx context.Context, o *domain.Order) error {
 	ctx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
 
