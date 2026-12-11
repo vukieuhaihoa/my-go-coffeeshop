@@ -15,13 +15,23 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
 )
 
-// openDB connects to the test database, or skips the test if there is none.
-// The tables must exist already: run `make db-schema` first.
-func openDB(t *testing.T) *sql.DB {
+// testURL returns POSTGRES_TEST_URL, or skips the test when it is not set.
+func testURL(t *testing.T) string {
 	t.Helper()
 	url := os.Getenv("POSTGRES_TEST_URL")
 	if url == "" {
 		t.Skip("POSTGRES_TEST_URL not set, skipping test")
+	}
+	return url
+}
+
+// openDB connects to the test database and migrates it, or skips the test if there is none.
+func openDB(t *testing.T) *sql.DB {
+	t.Helper()
+	url := testURL(t)
+
+	if err := Migrate(context.Background(), url, discardLogger(t)); err != nil {
+		t.Fatalf("migrate: %v", err)
 	}
 
 	db, err := postgres.Open(context.Background(), url, postgres.WithRetry(1, 0))

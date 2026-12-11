@@ -1,3 +1,4 @@
+-- IF NOT EXISTS: a database set up with `make db-schema` before day 10 already has these tables.
 CREATE SCHEMA IF NOT EXISTS counter;
 
 CREATE TABLE IF NOT EXISTS counter.orders (

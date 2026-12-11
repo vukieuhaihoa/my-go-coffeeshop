@@ -59,7 +59,7 @@ func New(cfg *config.Config, log logger.Logger) *App {
 // Returns:
 //   - An error if the service fails to start or run.
 func (app *App) Run(ctx context.Context, lis net.Listener) error {
-	// ------------- setup database connection -------------
+	// ------------- setup database connection and migrate -------------
 	db, err := postgres.Open(ctx, app.cfg.Postgres.URL,
 		postgres.WithMaxOpenConns(app.cfg.MaxOpenConns),
 		postgres.WithLogger(app.log),
@@ -73,7 +73,11 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		}
 	}()
 	app.log.Info("connected to postgres", "max_open_conns", app.cfg.MaxOpenConns)
-	// ------------- end of setup database connection -------------
+	if err = store.Migrate(ctx, app.cfg.Postgres.URL, app.log); err != nil {
+		return fmt.Errorf("migrate postgres: %w", err)
+	}
+	app.log.Info("database migrated")
+	// ------------- end of setup database connection and migrate -------------
 
 	// ------------- setup gRPC client for product service -------------
 	productConn, err := grpc.NewClient(app.cfg.ProductAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
