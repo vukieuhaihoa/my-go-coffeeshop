@@ -66,6 +66,7 @@ func (o *Order) AddLineItem(itemType string, price float64, station Station) err
 		ItemType: itemType,
 		Price:    price,
 		Station:  station,
+		Status:   ItemPending,
 	}
 
 	switch station {
