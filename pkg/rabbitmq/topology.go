@@ -8,21 +8,21 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 )
 
-// Topology names the exchange that carries the orders, and the queue each station reads from.
-// Every service declares the whole topology each time it connects: it does not matter which
-// service starts first, and no order is dropped because its station has never run.
+// Topology describes the exchange, queues and bindings that the shop uses to send and receive events.
 type Topology struct {
 	Exchange     string
 	BaristaQueue string
 	KitchenQueue string
+	CounterQueue string
 }
 
-// NewTopology names the queues after the exchange: "orders" gives "barista.orders" and "kitchen.orders".
+// NewTopology names the queues after the exchange: the barista queue is "barista."+exchange, the kitchen queue is "kitchen."+exchange, and the counter queue is "counter."+exchange.
 func NewTopology(exchange string) Topology {
 	return Topology{
 		Exchange:     exchange,
 		BaristaQueue: "barista." + exchange,
 		KitchenQueue: "kitchen." + exchange,
+		CounterQueue: "counter." + exchange,
 	}
 }
 
@@ -37,6 +37,7 @@ func (t Topology) Declare(ch *amqp.Channel) error {
 	bindings := []struct{ queue, key string }{
 		{t.BaristaQueue, event.BaristaOrderKey},
 		{t.KitchenQueue, event.KitchenOrderKey},
+		{t.CounterQueue, event.DrinkReadyKey},
 	}
 	for _, b := range bindings {
 		if _, err := ch.QueueDeclare(b.queue, true, false, false, false, nil); err != nil {

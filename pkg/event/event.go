@@ -12,6 +12,7 @@ import (
 const (
 	BaristaOrderKey = "orders.barista"
 	KitchenOrderKey = "orders.kitchen"
+	DrinkReadyKey   = "drinks.ready"
 )
 
 // Event is a message published to the order exchange.
@@ -43,3 +44,14 @@ type KitchenOrdered struct {
 
 // RoutingKey implements Event.
 func (KitchenOrdered) RoutingKey() string { return KitchenOrderKey }
+
+// DrinkReady tells the counter that a barista has made one drink of an order.
+type DrinkReady struct {
+	OrderID    uuid.UUID `json:"order_id"`
+	LineItemID uuid.UUID `json:"line_item_id"`
+	ItemType   string    `json:"item_type"`
+	ReadyAt    time.Time `json:"ready_at"`
+}
+
+// RoutingKey implements Event.
+func (DrinkReady) RoutingKey() string { return DrinkReadyKey }

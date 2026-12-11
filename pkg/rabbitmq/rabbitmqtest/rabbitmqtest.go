@@ -48,7 +48,7 @@ func Topology(t *testing.T, ch *amqp.Channel) rabbitmq.Topology {
 		t.Fatalf("declare topology: %v", err)
 	}
 	t.Cleanup(func() {
-		for _, q := range []string{topo.BaristaQueue, topo.KitchenQueue} {
+		for _, q := range []string{topo.BaristaQueue, topo.KitchenQueue, topo.CounterQueue} {
 			if _, err := ch.QueueDelete(q, false, false, false); err != nil {
 				t.Errorf("delete queue %q: %v", q, err)
 			}
