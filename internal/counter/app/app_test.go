@@ -106,6 +106,32 @@ func loadOrder(t *testing.T, url, id string) *domain.Order {
 	return order
 }
 
+// waitForItemStatus fails the test if the line item does not have status want within 3 seconds.
+func waitForItemStatus(t *testing.T, url string, id uuid.UUID, want domain.ItemStatus) {
+	t.Helper()
+	db, err := postgres.Open(context.Background(), url, postgres.WithRetry(1, 0))
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var status domain.ItemStatus
+		err := db.QueryRowContext(context.Background(), "SELECT status FROM counter.line_items WHERE id = $1", id).Scan(&status)
+		if err != nil {
+			t.Fatalf("query line item status: %v", err)
+		}
+		if status == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("line item %s has status %s, want %s", id, status, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestRunFailsWithoutRabbitMQ(t *testing.T) {
 	// Postgres opens first, so this test needs one.
 	if os.Getenv("POSTGRES_TEST_URL") == "" {
@@ -124,8 +150,8 @@ func TestRunFailsWithoutRabbitMQ(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Expected error, but got nil")
 	}
-	if !strings.Contains(err.Error(), "connect rabbitmq") {
-		t.Fatalf("Expected error containing 'connect rabbitmq', but got: %v", err)
+	if !strings.Contains(err.Error(), "dial rabbitmq") {
+		t.Fatalf("Expected error containing 'dial rabbitmq', but got: %v", err)
 	}
 }
 
@@ -198,6 +224,19 @@ func TestRunPublishesOrder(t *testing.T) {
 		t.Errorf("saved line items = %v, want one LATTE", items)
 	}
 
+	ready, err := json.Marshal(event.DrinkReady{OrderID: body.OrderID, LineItemID: body.LineItemID, ItemType: "LATTE"})
+	if err != nil {
+		t.Fatalf("marshal DrinkReady: %v", err)
+	}
+
+	err = ch.PublishWithContext(context.Background(), topo.Exchange, event.DrinkReadyKey, false, false,
+		amqp.Publishing{ContentType: "application/json", Body: ready})
+	if err != nil {
+		t.Fatalf("publish DrinkReady: %v", err)
+	}
+
+	waitForItemStatus(t, cfg.Postgres.URL, body.LineItemID, domain.ItemReady)
+
 	cancel()
 
 	select {
@@ -221,6 +260,10 @@ func TestRunPublishesOrder(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(logOutput), []byte("msg=bye")) {
 		t.Errorf("expected log output to contain 'msg=bye', got %s", logOutput)
+	}
+
+	if !strings.Contains(logOutput, "item ready") {
+		t.Errorf("expected log output to contain 'item ready', got %s", logOutput)
 	}
 }
 
