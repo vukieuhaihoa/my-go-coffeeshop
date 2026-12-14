@@ -33,15 +33,15 @@ func NewOrders(db *sql.DB) *Orders {
 
 const (
 	insertOrder = `
-INSERT INTO counter.orders (id, order_source, location, loyalty_member_id, placed_at)
-VALUES ($1, $2, $3, $4, $5)`
+INSERT INTO counter.orders (id, order_source, location, loyalty_member_id, status, placed_at)
+VALUES ($1, $2, $3, $4, $5, $6)`
 
 	insertLineItem = `
 INSERT INTO counter.line_items (id, order_id, item_type, price, station)
 VALUES ($1, $2, $3, $4, $5)`
 
 	selectOrder = `
-SELECT order_source, location, loyalty_member_id, placed_at
+SELECT order_source, location, loyalty_member_id, status, placed_at
 FROM counter.orders
 WHERE id = $1`
 
@@ -68,7 +68,7 @@ func (r *Orders) Save(ctx context.Context, o *domain.Order) error {
 	defer func() { _ = tx.Rollback() }()
 
 	loyalty := sql.NullString{String: o.LoyaltyMemberID, Valid: o.LoyaltyMemberID != ""}
-	if _, err := tx.ExecContext(ctx, insertOrder, o.ID, o.OrderSource, o.Location, loyalty, o.PlacedAt); err != nil {
+	if _, err := tx.ExecContext(ctx, insertOrder, o.ID, o.OrderSource, o.Location, loyalty, string(o.Status()), o.PlacedAt); err != nil {
 		return fmt.Errorf("insert order %s: %w", o.ID, err)
 	}
 
@@ -91,8 +91,9 @@ func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*domain.Order, error) 
 		source, location string
 		loyalty          sql.NullString
 		placedAt         time.Time
+		status           domain.OrderStatus
 	)
-	err := r.db.QueryRowContext(ctx, selectOrder, id).Scan(&source, &location, &loyalty, &placedAt)
+	err := r.db.QueryRowContext(ctx, selectOrder, id).Scan(&source, &location, &loyalty, &status, &placedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: %s", ErrOrderNotFound, id)
 	}
@@ -118,7 +119,7 @@ func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*domain.Order, error) 
 		return nil, fmt.Errorf("read line items of %s: %w", id, err)
 	}
 
-	return domain.RestoreOrder(id, source, location, loyalty.String, placedAt, items), nil
+	return domain.RestoreOrder(id, source, location, loyalty.String, status, placedAt, items), nil
 }
 
 // MarkItemReady records that the line item with the given ID is made. It returns an error wrapping

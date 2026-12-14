@@ -133,9 +133,12 @@ func TestRestoreOrderKeepsIDsAndRecordsNoEvents(t *testing.T) {
 		{ID: uuid.New(), ItemType: "CROISSANT", Price: 3.25, Station: Kitchen},
 	}
 	id := uuid.New()
-	order := RestoreOrder(id, "ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id", time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC), lineItems)
+	order := RestoreOrder(id, "ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id", OrderFulfilled, time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC), lineItems)
 	if order.ID != id {
 		t.Fatalf("expected order ID %v, got %v", id, order.ID)
+	}
+	if order.Status() != OrderFulfilled {
+		t.Errorf("expected order status Fulfilled, got %s", order.Status())
 	}
 
 	if len(order.LineItems()) != 2 {
@@ -168,5 +171,12 @@ func TestRestoreOrderKeepsIDsAndRecordsNoEvents(t *testing.T) {
 	lineItems[0].ItemType = "CHANGED"
 	if order.LineItems()[0].ItemType != "LATTE" {
 		t.Errorf("expected original line item to be unchanged, got %s", order.LineItems()[0].ItemType)
+	}
+}
+
+func TestNewOrderIsPlaced(t *testing.T) {
+	order := NewOrder("ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id")
+	if order.Status() != OrderPlaced {
+		t.Errorf("expected new order to have status Placed, got %s", order.Status())
 	}
 }

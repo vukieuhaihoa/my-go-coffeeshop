@@ -104,6 +104,9 @@ func TestSaveThenByIDGivesBackTheSameOrder(t *testing.T) {
 			if !got.PlacedAt.Equal(want.PlacedAt) {
 				t.Errorf("ByID: expected placed at %v, got %v", want.PlacedAt, got.PlacedAt)
 			}
+			if got.Status() != domain.OrderPlaced {
+				t.Errorf("ByID: expected status %s, got %s", domain.OrderPlaced, got.Status())
+			}
 			if !slices.Equal(got.LineItems(), want.LineItems()) {
 				t.Errorf("ByID: expected line items %v, got %v", want.LineItems(), got.LineItems())
 			}
@@ -142,6 +145,7 @@ func TestSaveIsAllOrNothing(t *testing.T) {
 
 	// The second item breaks the CHECK on station, after the order row is already written.
 	bad := domain.RestoreOrder(uuid.Must(uuid.NewV7()), "ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "",
+		domain.OrderPlaced,
 		time.Now(), []domain.LineItem{
 			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: domain.Barista, Status: domain.ItemPending},
 			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: "bar", Status: domain.ItemPending}, // invalid station
