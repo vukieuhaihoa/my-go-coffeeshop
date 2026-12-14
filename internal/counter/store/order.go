@@ -13,8 +13,13 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 )
 
-// ErrOrderNotFound is returned by ByID when no order has the given ID.
-var ErrOrderNotFound = errors.New("order not found")
+var (
+	// ErrOrderNotFound is returned by ByID when no order has the given ID.
+	ErrOrderNotFound = errors.New("order not found")
+
+	// ErrLineItemNotFound is returned by MarkItemReady when no line item has the given ID.
+	ErrLineItemNotFound = errors.New("line item not found")
+)
 
 // Orders is the repository of orders: it saves and loads a whole order, line items included.
 type Orders struct {
@@ -41,10 +46,15 @@ FROM counter.orders
 WHERE id = $1`
 
 	selectLineItems = `
-SELECT id, item_type, price, station
+SELECT id, item_type, price, station, status
 FROM counter.line_items
 WHERE order_id = $1
 ORDER BY id`
+
+	updateItemStatus = `
+UPDATE counter.line_items
+SET status = $2
+WHERE id = $1`
 )
 
 // Save stores a new order and its line items in one transaction: either all rows are written, or none.
@@ -99,7 +109,7 @@ func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*domain.Order, error) 
 	var items []domain.LineItem
 	for rows.Next() {
 		var item domain.LineItem
-		if err := rows.Scan(&item.ID, &item.ItemType, &item.Price, &item.Station); err != nil {
+		if err := rows.Scan(&item.ID, &item.ItemType, &item.Price, &item.Station, &item.Status); err != nil {
 			return nil, fmt.Errorf("scan line item of %s: %w", id, err)
 		}
 		items = append(items, item)
@@ -109,4 +119,22 @@ func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*domain.Order, error) 
 	}
 
 	return domain.RestoreOrder(id, source, location, loyalty.String, placedAt, items), nil
+}
+
+// MarkItemReady records that the line item with the given ID is made. It returns an error wrapping
+// ErrLineItemNotFound if there is no such item. Marking an item that is ready already changes nothing,
+// so an event that arrives twice does no harm.
+func (r *Orders) MarkItemReady(ctx context.Context, id uuid.UUID) error {
+	res, err := r.db.ExecContext(ctx, updateItemStatus, id, string(domain.ItemReady))
+	if err != nil {
+		return fmt.Errorf("mark line item %s ready: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("mark line item %s ready: %w", id, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: %s", ErrLineItemNotFound, id)
+	}
+	return nil
 }

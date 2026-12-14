@@ -15,13 +15,23 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
 )
 
-// openDB connects to the test database, or skips the test if there is none.
-// The tables must exist already: run `make db-schema` first.
-func openDB(t *testing.T) *sql.DB {
+// testURL returns POSTGRES_TEST_URL, or skips the test when it is not set.
+func testURL(t *testing.T) string {
 	t.Helper()
 	url := os.Getenv("POSTGRES_TEST_URL")
 	if url == "" {
 		t.Skip("POSTGRES_TEST_URL not set, skipping test")
+	}
+	return url
+}
+
+// openDB connects to the test database and migrates it, or skips the test if there is none.
+func openDB(t *testing.T) *sql.DB {
+	t.Helper()
+	url := testURL(t)
+
+	if err := Migrate(context.Background(), url, discardLogger(t)); err != nil {
+		t.Fatalf("migrate: %v", err)
 	}
 
 	db, err := postgres.Open(context.Background(), url, postgres.WithRetry(1, 0))
@@ -133,8 +143,8 @@ func TestSaveIsAllOrNothing(t *testing.T) {
 	// The second item breaks the CHECK on station, after the order row is already written.
 	bad := domain.RestoreOrder(uuid.Must(uuid.NewV7()), "ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "",
 		time.Now(), []domain.LineItem{
-			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: domain.Barista},
-			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: "bar"},
+			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: domain.Barista, Status: domain.ItemPending},
+			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: "bar", Status: domain.ItemPending}, // invalid station
 		})
 	deleteOrder(t, db, bad.ID)
 
@@ -165,5 +175,47 @@ func TestByIDUnknownOrder(t *testing.T) {
 	}
 	if !errors.Is(err, ErrOrderNotFound) {
 		t.Fatalf("ByID of unknown order: expected error wrapping ErrOrderNotFound, got %v", err)
+	}
+}
+
+func TestMarkItemReady(t *testing.T) {
+	db := openDB(t)
+	orders := NewOrders(db)
+	ctx := context.Background()
+
+	o := newOrder(t, "")
+	deleteOrder(t, db, o.ID)
+	if err := orders.Save(ctx, o); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	latte := o.LineItems()[0]
+
+	// Twice: the same event may arrive twice, and the second time must not fail.
+	// TODO: gọi orders.MarkItemReady(ctx, latte.ID) hai lần (for range 2), lỗi thì t.Fatalf
+	for i := 0; i < 2; i++ {
+		if err := orders.MarkItemReady(ctx, latte.ID); err != nil {
+			t.Fatalf("MarkItemReady: %v", err)
+		}
+	}
+	// TODO: đọc lại bằng orders.ByID. LATTE phải là domain.ItemReady,
+	//       hai món còn lại (CAPPUCCINO, CROISSANT) vẫn là domain.ItemPending
+	o, err := orders.ByID(ctx, o.ID)
+	if err != nil {
+		t.Fatalf("ByID: %v", err)
+	}
+	if o.LineItems()[0].Status != domain.ItemReady {
+		t.Errorf("expected LATTE to be ready, got %v", o.LineItems()[0].Status)
+	}
+	if o.LineItems()[1].Status != domain.ItemPending {
+		t.Errorf("expected CAPPUCINO to be pending, got %v", o.LineItems()[1].Status)
+	}
+	if o.LineItems()[2].Status != domain.ItemPending {
+		t.Errorf("expected CROISSANT to be pending, got %v", o.LineItems()[2].Status)
+	}
+	// TODO: MarkItemReady(ctx, uuid.New()) phải trả lỗi mà errors.Is(err, ErrLineItemNotFound)
+	if err := orders.MarkItemReady(ctx, uuid.Must(uuid.NewV7())); err == nil {
+		t.Fatal("MarkItemReady of unknown line item: expected an error, got nil")
+	} else if !errors.Is(err, ErrLineItemNotFound) {
+		t.Fatalf("MarkItemReady of unknown line item: expected error wrapping ErrLineItemNotFound, got %v", err)
 	}
 }

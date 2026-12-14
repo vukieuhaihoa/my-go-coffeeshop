@@ -19,6 +19,7 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/store"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/tracker"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/grpcserver"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
@@ -29,6 +30,7 @@ import (
 
 const (
 	shutdownTimeout = 5 * time.Second
+	consumerTag     = "counter"
 )
 
 // App represents the main application for the counter service.
@@ -59,7 +61,7 @@ func New(cfg *config.Config, log logger.Logger) *App {
 // Returns:
 //   - An error if the service fails to start or run.
 func (app *App) Run(ctx context.Context, lis net.Listener) error {
-	// ------------- setup database connection -------------
+	// ------------- setup database connection and migrate -------------
 	db, err := postgres.Open(ctx, app.cfg.Postgres.URL,
 		postgres.WithMaxOpenConns(app.cfg.MaxOpenConns),
 		postgres.WithLogger(app.log),
@@ -73,7 +75,15 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		}
 	}()
 	app.log.Info("connected to postgres", "max_open_conns", app.cfg.MaxOpenConns)
-	// ------------- end of setup database connection -------------
+	if err = store.Migrate(ctx, app.cfg.Postgres.URL, app.log); err != nil {
+		return fmt.Errorf("migrate postgres: %w", err)
+	}
+	app.log.Info("database migrated")
+
+	orders := store.NewOrders(db)
+	track := tracker.New(orders, app.log)
+
+	// ------------- end of setup database connection and migrate -------------
 
 	// ------------- setup gRPC client for product service -------------
 	productConn, err := grpc.NewClient(app.cfg.ProductAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -97,7 +107,7 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 	counterv1.RegisterCounterServiceServer(
 		srv,
 		grpcapi.NewServer(menu.NewClient(productConn),
-			store.NewOrders(db),
+			orders,
 			pub,
 			app.log),
 	)
@@ -119,16 +129,31 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 	// RabbitMQ: connect, and connect again whenever the connection is lost.
 	g.Go(func() error {
 		err := rabbitmq.Run(gctx, app.cfg.RabbitMQ.URL, topo, pub.Session,
-			rabbitmq.WithName(app.cfg.Name),
+			rabbitmq.WithName(app.cfg.Name+" (publish)"),
 			rabbitmq.WithAttempts(app.cfg.ConnectAttempts),
 			rabbitmq.WithLogger(app.log),
 		)
 		if err != nil {
-			return fmt.Errorf("connect rabbitmq: %w", err)
+			return fmt.Errorf("rabbitmq publisher: %w", err)
 		}
 		return nil
 	})
 	// ------------- end of run RabbitMQ publisher -------------
+
+	// ------------- run RabbitMQ consumer -------------
+	g.Go(func() error {
+		err := rabbitmq.Run(gctx, app.cfg.RabbitMQ.URL, topo,
+			rabbitmq.Consume(topo.CounterQueue, consumerTag, track.DrinkReady, app.log),
+			rabbitmq.WithName(app.cfg.Name+" (consume)"),
+			rabbitmq.WithAttempts(app.cfg.ConnectAttempts),
+			rabbitmq.WithLogger(app.log),
+		)
+		if err != nil {
+			return fmt.Errorf("rabbitmq consumer: %w", err)
+		}
+		return nil
+	})
+	// ------------- end of run RabbitMQ consumer -------------
 
 	// Take no order before RabbitMQ is there: the events of the order could not be sent.
 	select {

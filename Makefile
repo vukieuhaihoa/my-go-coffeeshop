@@ -52,19 +52,15 @@ fmt:
 test:
 	go test -v -race -cover ./...
 
-# cần RabbitMQ và Postgres đang chạy, và đã có bảng:
-# docker compose up -d --wait rabbitmq postgres && make db-schema
+# cần RabbitMQ và Postgres đang chạy: docker compose up -d --wait rabbitmq postgres
+# không cần tạo bảng trước: test tự chạy migration (store.Migrate)
 test-integration:
 	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/ ./internal/counter/store/
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./internal/counter/app/
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./pkg/rabbitmq/... ./internal/barista/app/
 
 
-.PHONY: db-schema psql
-# tạo schema và các bảng của counter; chạy lại nhiều lần cũng được
-db-schema:
-	docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < db/counter/schema.sql
-
+.PHONY: psql
 # mở psql bên trong container postgres
 psql:
 	docker compose exec postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'

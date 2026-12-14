@@ -82,12 +82,12 @@ func TestRunMakesADrinkOrderedBeforeItStarted(t *testing.T) {
 	ch := rabbitmqtest.Channel(t, url)
 	topo := rabbitmqtest.Topology(t, ch)
 
-	// The order is sent before the barista starts. It waits in the barista queue,
-	// which exists because the topology is declared by whoever comes first.
-	orderID := uuid.New()
+	// Publish a BaristaOrdered event before the barista app starts.
+	orderID, lineItemID := uuid.New(), uuid.New()
+
 	data := event.BaristaOrdered{
 		OrderID:    orderID,
-		LineItemID: uuid.New(),
+		LineItemID: lineItemID,
 		ItemType:   "LATTE",
 		Location:   "LOCATION_ATLANTA",
 	}
@@ -116,6 +116,18 @@ func TestRunMakesADrinkOrderedBeforeItStarted(t *testing.T) {
 
 	waitForLog(t, buf, runErr, "drink ready")
 	cancel()
+
+	// The barista tells the counter: the event waits in the counter queue.
+	var ready event.DrinkReady
+	if err := json.Unmarshal(rabbitmqtest.Receive(t, ch, topo.CounterQueue).Body, &ready); err != nil {
+		t.Fatalf("decode DrinkReady: %v", err)
+	}
+	if ready.OrderID != orderID {
+		t.Errorf("DrinkReady.OrderID = %s, want %s", ready.OrderID, orderID)
+	}
+	if ready.LineItemID != lineItemID {
+		t.Errorf("DrinkReady.LineItemID = %s, want %s", ready.LineItemID, lineItemID)
+	}
 
 	select {
 	case err := <-runErr:
