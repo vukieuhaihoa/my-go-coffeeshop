@@ -123,8 +123,6 @@ func (o *Order) AddLineItem(itemType string, price float64, station Station) err
 // Marking an item that is ready already changes nothing, so an event that arrives twice does no harm.
 // It returns an error wrapping ErrLineItemNotFound if the order has no such item.
 func (o *Order) MarkItemReady(id uuid.UUID) error {
-	fmt.Println(id)
-	fmt.Printf("%+v\n", o)
 	i := slices.IndexFunc(o.lineItems, func(item LineItem) bool { return item.ID == id })
 	if i == -1 {
 		return fmt.Errorf("%w: %s in order %s", ErrLineItemNotFound, id, o.ID)
@@ -136,8 +134,6 @@ func (o *Order) MarkItemReady(id uuid.UUID) error {
 	if !slices.ContainsFunc(o.lineItems, notReady) {
 		o.status = OrderFulfilled
 	}
-	fmt.Printf("%+v\n", o)
-	fmt.Println("---------")
 	return nil
 }
 

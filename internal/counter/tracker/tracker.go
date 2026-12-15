@@ -44,6 +44,10 @@ func (t *Tracker) DrinkReady(ctx context.Context, body []byte) error {
 		return fmt.Errorf("decode event: %w", err)
 	}
 
+	if e.OrderID == uuid.Nil {
+		return errors.New("event has no order ID")
+	}
+
 	if e.LineItemID == uuid.Nil {
 		return errors.New("event has no line item ID")
 	}
