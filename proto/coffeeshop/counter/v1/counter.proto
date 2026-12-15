@@ -4,6 +4,7 @@ package coffeeshop.counter.v1;
 
 import "coffeeshop/common/v1/common.proto";
 import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
 
 // CounterService là quầy nhận order.
 service CounterService {
@@ -13,6 +14,11 @@ service CounterService {
       post: "/v1/api/orders"
       body: "*"
     };
+  }
+
+  // ListOrders trả các order mới nhất, order mới đứng trước, kèm trạng thái của order và của từng món.
+  rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse) {
+    option (google.api.http) = {get: "/v1/api/orders"};
   }
 }
 
@@ -34,4 +40,49 @@ message PlaceOrderResponse {
 // OrderItem là một món trong order, gọi theo tên như product: "LATTE", "CROISSANT".
 message OrderItem {
   string item_type = 1;
+}
+
+message ListOrdersRequest {
+  // limit là số order tối đa muốn nhận. 0 (không gửi) nghĩa là dùng mặc định 20. Lớn nhất là 100.
+  int32 limit = 1;
+}
+
+message ListOrdersResponse {
+  repeated Order orders = 1;
+}
+
+// OrderStatus cho biết order đã tới đâu.
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  // ORDER_STATUS_PLACED: còn món chưa làm xong.
+  ORDER_STATUS_PLACED = 1;
+  // ORDER_STATUS_FULFILLED: mọi món đã làm xong.
+  ORDER_STATUS_FULFILLED = 2;
+}
+
+// ItemStatus cho biết một món đã làm xong chưa.
+enum ItemStatus {
+  ITEM_STATUS_UNSPECIFIED = 0;
+  ITEM_STATUS_PENDING = 1;
+  ITEM_STATUS_READY = 2;
+}
+
+// Order là một order mà counter đang giữ.
+message Order {
+  string id = 1;
+  coffeeshop.common.v1.OrderSource order_source = 2;
+  coffeeshop.common.v1.Location location = 3;
+  string loyalty_member_id = 4;
+  OrderStatus status = 5;
+  google.protobuf.Timestamp placed_at = 6;
+  double total = 7;
+  repeated LineItem line_items = 8;
+}
+
+// LineItem là một món của order.
+message LineItem {
+  string id = 1;
+  string item_type = 2;
+  double price = 3;
+  ItemStatus status = 4;
 }

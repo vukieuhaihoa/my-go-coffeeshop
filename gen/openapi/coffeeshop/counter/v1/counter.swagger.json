@@ -18,6 +18,37 @@
   ],
   "paths": {
     "/v1/api/orders": {
+      "get": {
+        "summary": "ListOrders trả các order mới nhất, order mới đứng trước, kèm trạng thái của order và của từng món.",
+        "operationId": "CounterService_ListOrders",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListOrdersResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "description": "limit là số order tối đa muốn nhận. 0 (không gửi) nghĩa là dùng mặc định 20. Lớn nhất là 100.",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          }
+        ],
+        "tags": [
+          "CounterService"
+        ]
+      },
       "post": {
         "summary": "PlaceOrder nhận một order rồi chuyển phần đồ uống cho barista, phần đồ ăn cho kitchen.",
         "operationId": "CounterService_PlaceOrder",
@@ -91,6 +122,83 @@
         }
       }
     },
+    "v1ItemStatus": {
+      "type": "string",
+      "enum": [
+        "ITEM_STATUS_UNSPECIFIED",
+        "ITEM_STATUS_PENDING",
+        "ITEM_STATUS_READY"
+      ],
+      "default": "ITEM_STATUS_UNSPECIFIED",
+      "description": "ItemStatus cho biết một món đã làm xong chưa."
+    },
+    "v1LineItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "itemType": {
+          "type": "string"
+        },
+        "price": {
+          "type": "number",
+          "format": "double"
+        },
+        "status": {
+          "$ref": "#/definitions/v1ItemStatus"
+        }
+      },
+      "description": "LineItem là một món của order."
+    },
+    "v1ListOrdersResponse": {
+      "type": "object",
+      "properties": {
+        "orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Order"
+          }
+        }
+      }
+    },
+    "v1Order": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "orderSource": {
+          "$ref": "#/definitions/v1OrderSource"
+        },
+        "location": {
+          "$ref": "#/definitions/commonV1Location"
+        },
+        "loyaltyMemberId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/v1OrderStatus"
+        },
+        "placedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "total": {
+          "type": "number",
+          "format": "double"
+        },
+        "lineItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1LineItem"
+          }
+        }
+      },
+      "description": "Order là một order mà counter đang giữ."
+    },
     "v1OrderItem": {
       "type": "object",
       "properties": {
@@ -109,6 +217,16 @@
       ],
       "default": "ORDER_SOURCE_UNSPECIFIED",
       "description": "OrderSource cho biết order được đặt từ đâu."
+    },
+    "v1OrderStatus": {
+      "type": "string",
+      "enum": [
+        "ORDER_STATUS_UNSPECIFIED",
+        "ORDER_STATUS_PLACED",
+        "ORDER_STATUS_FULFILLED"
+      ],
+      "default": "ORDER_STATUS_UNSPECIFIED",
+      "description": "OrderStatus cho biết order đã tới đâu.\n\n - ORDER_STATUS_PLACED: ORDER_STATUS_PLACED: còn món chưa làm xong.\n - ORDER_STATUS_FULFILLED: ORDER_STATUS_FULFILLED: mọi món đã làm xong."
     },
     "v1PlaceOrderRequest": {
       "type": "object",

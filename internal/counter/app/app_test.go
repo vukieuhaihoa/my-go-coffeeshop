@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -236,6 +237,18 @@ func TestRunPublishesOrder(t *testing.T) {
 	}
 
 	waitForItemStatus(t, cfg.Postgres.URL, body.LineItemID, domain.ItemReady)
+
+	list, err := client.ListOrders(rpcCtx, &counterv1.ListOrdersRequest{Limit: 100})
+	if err != nil {
+		t.Fatalf("ListOrders: %v", err)
+	}
+	ours := lo.Filter(list.GetOrders(), func(o *counterv1.Order, _ int) bool { return o.GetId() == res.GetOrderId() })
+	if len(ours) != 1 {
+		t.Fatalf("expected to find our order in ListOrders, got %v", ours)
+	}
+	if ours[0].GetStatus() != counterv1.OrderStatus_ORDER_STATUS_FULFILLED {
+		t.Errorf("got order status %v, want ORDER_STATUS_FULFILLED", ours[0].GetStatus())
+	}
 
 	cancel()
 

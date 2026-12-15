@@ -10,6 +10,9 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/samber/lo"
 
 	commonv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/common/v1"
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
@@ -23,12 +26,24 @@ const (
 
 	// saveTimeout is how long PlaceOrder waits for the database.
 	saveTimeout = 2 * time.Second
+
+	// listTimeout is how long ListOrders waits for the database.
+	listTimeout = 2 * time.Second
+
+	// defaultListLimit is how many orders ListOrders returns when the request does not say.
+	defaultListLimit = 20
+
+	// maxListLimit is the most orders ListOrders returns at once.
+	maxListLimit = 100
 )
 
 // OrderRepository keeps the orders the counter has taken.
 type OrderRepository interface {
 	// Save stores a new order with all its line items, or nothing at all.
 	Save(ctx context.Context, o *domain.Order) error
+
+	// Recent returns the latest orders, the newest first, at most limit of them, each with all its items.
+	Recent(ctx context.Context, limit int) ([]*domain.Order, error)
 }
 
 // Menu tells the price of the items the shop sells.
@@ -187,4 +202,63 @@ func (s *Server) save(ctx context.Context, o *domain.Order) error {
 	}
 
 	return nil
+}
+
+// ListOrders returns the latest orders, the newest first, with the status of each order and of each item.
+func (s *Server) ListOrders(ctx context.Context, req *counterv1.ListOrdersRequest) (*counterv1.ListOrdersResponse, error) {
+	limit := int(req.GetLimit())
+	if limit < 0 || limit > maxListLimit {
+		return nil, status.Errorf(codes.InvalidArgument, "limit must be between 0 and %d, got %d", maxListLimit, limit)
+	}
+	if limit == 0 {
+		limit = defaultListLimit
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+
+	orders, err := s.orders.Recent(ctx, limit)
+	if err != nil {
+		s.log.Error("list orders", "limit", limit, "error", err)
+		return nil, status.Error(codes.Unavailable, "order store is unavailable")
+	}
+
+	return &counterv1.ListOrdersResponse{
+		Orders: lo.Map(orders, func(o *domain.Order, _ int) *counterv1.Order { return toProtoOrder(o) }),
+	}, nil
+}
+
+// orderStatuses and itemStatuses translate the statuses of the domain into those of the API.
+// A status missing here becomes the zero value, ..._UNSPECIFIED.
+var (
+	orderStatuses = map[domain.OrderStatus]counterv1.OrderStatus{
+		domain.OrderPlaced:    counterv1.OrderStatus_ORDER_STATUS_PLACED,
+		domain.OrderFulfilled: counterv1.OrderStatus_ORDER_STATUS_FULFILLED,
+	}
+	itemStatuses = map[domain.ItemStatus]counterv1.ItemStatus{
+		domain.ItemPending: counterv1.ItemStatus_ITEM_STATUS_PENDING,
+		domain.ItemReady:   counterv1.ItemStatus_ITEM_STATUS_READY,
+	}
+)
+
+// toProtoOrder turns an order of the domain into the Order message of the API.
+func toProtoOrder(o *domain.Order) *counterv1.Order {
+	return &counterv1.Order{
+		Id: o.ID.String(),
+		// PlaceOrder stored the names of the enums ("ORDER_SOURCE_WEB"); _value turns a name back into its number.
+		OrderSource:     commonv1.OrderSource(commonv1.OrderSource_value[o.OrderSource]),
+		Location:        commonv1.Location(commonv1.Location_value[o.Location]),
+		LoyaltyMemberId: o.LoyaltyMemberID,
+		Status:          orderStatuses[o.Status()],
+		PlacedAt:        timestamppb.New(o.PlacedAt),
+		Total:           o.Total(),
+		LineItems: lo.Map(o.LineItems(), func(item domain.LineItem, _ int) *counterv1.LineItem {
+			return &counterv1.LineItem{
+				Id:       item.ID.String(),
+				ItemType: item.ItemType,
+				Price:    item.Price,
+				Status:   itemStatuses[item.Status],
+			}
+		}),
+	}
 }
