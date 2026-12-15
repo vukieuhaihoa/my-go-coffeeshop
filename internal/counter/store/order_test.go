@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
@@ -185,11 +186,9 @@ func TestByIDUnknownOrder(t *testing.T) {
 
 // statuses returns the status of each item of o, in order.
 func statuses(o *domain.Order) []domain.ItemStatus {
-	var out []domain.ItemStatus
-	for _, item := range o.LineItems() {
-		out = append(out, item.Status)
-	}
-	return out
+	return lo.Map(o.LineItems(), func(item domain.LineItem, _ int) domain.ItemStatus {
+		return item.Status
+	})
 }
 
 // markReady returns a change for Update: it marks the items with the given IDs ready.
@@ -328,4 +327,57 @@ func TestUpdateWaitsForAnotherUpdateOfTheSameOrder(t *testing.T) {
 
 	ready := domain.ItemReady
 	checkStatuses(t, orders, o.ID, []domain.ItemStatus{ready, ready}, domain.OrderFulfilled)
+}
+
+func TestRecentGivesWholeOrdersNewestFirst(t *testing.T) {
+	db := openDB(t)
+	orders := NewOrders(db)
+	ctx := context.Background()
+
+	// Three orders of three items each, saved one after the other.
+	var saved []*domain.Order
+	for range 3 {
+		o := newOrder(t, "")
+		deleteOrder(t, db, o.ID)
+		if err := orders.Save(ctx, o); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		saved = append(saved, o)
+	}
+
+	// The limit counts orders, not rows: two orders are six rows here.
+	got, err := orders.Recent(ctx, 2)
+	if err != nil {
+		t.Fatalf("Recent: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("Recent(2): %d orders, want 2", len(got))
+	}
+	if got[0].PlacedAt.Before(got[1].PlacedAt) {
+		t.Errorf("Recent(2): placed at %v then %v, want the newest first", got[0].PlacedAt, got[1].PlacedAt)
+	}
+	// Each order comes whole: the same items as ByID reads.
+	for _, o := range got {
+		want, byIDErr := orders.ByID(ctx, o.ID)
+		if byIDErr != nil {
+			t.Fatalf("ByID: %v", byIDErr)
+		}
+		if !slices.Equal(o.LineItems(), want.LineItems()) || o.Status() != want.Status() {
+			t.Errorf("Recent: order %s has items %v, status %s; ByID reads %v, %s",
+				o.ID, o.LineItems(), o.Status(), want.LineItems(), want.Status())
+		}
+	}
+
+	// Tests of other packages may save orders at the same time, so the two newest orders
+	// are not always ours. Asking for more, ours must all be there, the last saved first.
+	all, err := orders.Recent(ctx, 100)
+	if err != nil {
+		t.Fatalf("Recent: %v", err)
+	}
+	ids := lo.Map(all, func(o *domain.Order, _ int) uuid.UUID { return o.ID })
+	newest, middle, oldest := slices.Index(ids, saved[2].ID), slices.Index(ids, saved[1].ID), slices.Index(ids, saved[0].ID)
+	if newest < 0 || middle < 0 || oldest < 0 || newest > middle || middle > oldest {
+		t.Errorf("Recent(100): our orders at positions %d, %d, %d (-1: missing), want them in that order",
+			newest, middle, oldest)
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 )
@@ -59,6 +60,20 @@ WHERE id = $1`
 UPDATE counter.line_items
 SET status = $2
 WHERE id = $1`
+
+	// The LIMIT is inside WITH, on the orders: a LIMIT on the joined rows would cut an order in two.
+	selectRecent = `
+WITH recent AS (
+    SELECT id, order_source, location, loyalty_member_id, status, placed_at
+    FROM counter.orders
+    ORDER BY placed_at DESC, id DESC
+    LIMIT $1
+)
+SELECT o.id, o.order_source, o.location, o.loyalty_member_id, o.status, o.placed_at,
+       l.id, l.item_type, l.price, l.station, l.status
+FROM recent o
+JOIN counter.line_items l ON l.order_id = o.id
+ORDER BY o.placed_at DESC, o.id DESC, l.id`
 )
 
 // querier is what *sql.DB and *sql.Tx have in common, so that the same code reads in a transaction or not.
@@ -177,4 +192,49 @@ func (r *Orders) Update(ctx context.Context, id uuid.UUID, change func(*domain.O
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+// orderHead is the part of a row of selectRecent that belongs to the order, not to the line item.
+type orderHead struct {
+	id               uuid.UUID
+	source, location string
+	loyalty          sql.NullString
+	status           domain.OrderStatus
+	placedAt         time.Time
+}
+
+// Recent returns the latest orders, the newest first, at most limit of them, each with all its line items.
+// It only reads: it takes no lock, so it never waits for an Update.
+func (r *Orders) Recent(ctx context.Context, limit int) ([]*domain.Order, error) {
+	rows, err := r.db.QueryContext(ctx, selectRecent, limit)
+	if err != nil {
+		return nil, fmt.Errorf("select recent orders: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var heads []orderHead
+	items := make(map[uuid.UUID][]domain.LineItem)
+	for rows.Next() {
+		var (
+			h    orderHead
+			item domain.LineItem
+		)
+
+		if err := rows.Scan(&h.id, &h.source, &h.location, &h.loyalty, &h.status, &h.placedAt,
+			&item.ID, &item.ItemType, &item.Price, &item.Station, &item.Status); err != nil {
+			return nil, fmt.Errorf("scan recent order: %w", err)
+		}
+		if len(heads) == 0 || heads[len(heads)-1].id != h.id {
+			heads = append(heads, h)
+		}
+		items[h.id] = append(items[h.id], item)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read recent orders: %w", err)
+	}
+
+	return lo.Map(heads, func(h orderHead, _ int) *domain.Order {
+		return domain.RestoreOrder(h.id, h.source, h.location, h.loyalty.String, h.status, h.placedAt, items[h.id])
+	}), nil
 }
