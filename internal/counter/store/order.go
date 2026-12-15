@@ -13,13 +13,8 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 )
 
-var (
-	// ErrOrderNotFound is returned by ByID when no order has the given ID.
-	ErrOrderNotFound = errors.New("order not found")
-
-	// ErrLineItemNotFound is returned by MarkItemReady when no line item has the given ID.
-	ErrLineItemNotFound = errors.New("line item not found")
-)
+// ErrOrderNotFound is returned by ByID when no order has the given ID.
+var ErrOrderNotFound = errors.New("order not found")
 
 // Orders is the repository of orders: it saves and loads a whole order, line items included.
 type Orders struct {
@@ -45,17 +40,32 @@ SELECT order_source, location, loyalty_member_id, status, placed_at
 FROM counter.orders
 WHERE id = $1`
 
+	// FOR UPDATE locks the row until the transaction ends: another FOR UPDATE of the same row waits.
+	selectOrderForUpdate = selectOrder + `
+FOR UPDATE`
+
 	selectLineItems = `
 SELECT id, item_type, price, station, status
 FROM counter.line_items
 WHERE order_id = $1
 ORDER BY id`
 
+	updateOrderStatus = `
+UPDATE counter.orders
+SET status = $2
+WHERE id = $1`
+
 	updateItemStatus = `
 UPDATE counter.line_items
 SET status = $2
 WHERE id = $1`
 )
+
+// querier is what *sql.DB and *sql.Tx have in common, so that the same code reads in a transaction or not.
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
 
 // Save stores a new order and its line items in one transaction: either all rows are written, or none.
 func (r *Orders) Save(ctx context.Context, o *domain.Order) error {
@@ -87,13 +97,19 @@ func (r *Orders) Save(ctx context.Context, o *domain.Order) error {
 
 // ByID loads the order with the given ID. It returns an error wrapping ErrOrderNotFound if there is none.
 func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*domain.Order, error) {
+	return loadOrder(ctx, r.db, selectOrder, id)
+}
+
+// loadOrder reads one order and its line items with q, a database or a transaction.
+// query selects the order row: selectOrder, or selectOrderForUpdate to lock it.
+func loadOrder(ctx context.Context, q querier, query string, id uuid.UUID) (*domain.Order, error) {
 	var (
 		source, location string
 		loyalty          sql.NullString
 		placedAt         time.Time
 		status           domain.OrderStatus
 	)
-	err := r.db.QueryRowContext(ctx, selectOrder, id).Scan(&source, &location, &loyalty, &status, &placedAt)
+	err := q.QueryRowContext(ctx, query, id).Scan(&source, &location, &loyalty, &status, &placedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: %s", ErrOrderNotFound, id)
 	}
@@ -101,7 +117,7 @@ func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*domain.Order, error) 
 		return nil, fmt.Errorf("select order %s: %w", id, err)
 	}
 
-	rows, err := r.db.QueryContext(ctx, selectLineItems, id)
+	rows, err := q.QueryContext(ctx, selectLineItems, id)
 	if err != nil {
 		return nil, fmt.Errorf("select line items of order %s: %w", id, err)
 	}
@@ -122,20 +138,43 @@ func (r *Orders) ByID(ctx context.Context, id uuid.UUID) (*domain.Order, error) 
 	return domain.RestoreOrder(id, source, location, loyalty.String, status, placedAt, items), nil
 }
 
-// MarkItemReady records that the line item with the given ID is made. It returns an error wrapping
-// ErrLineItemNotFound if there is no such item. Marking an item that is ready already changes nothing,
-// so an event that arrives twice does no harm.
-func (r *Orders) MarkItemReady(ctx context.Context, id uuid.UUID) error {
-	res, err := r.db.ExecContext(ctx, updateItemStatus, id, string(domain.ItemReady))
+// Update changes the order with the given ID in one transaction: it loads the order, calls change,
+// and saves the status of the order and of each item. If change returns an error, nothing is saved.
+//
+// The order row stays locked until the transaction ends. A second Update of the same order waits,
+// then loads the order with the changes of the first. So keep change quick, and never call another
+// service from it: everyone else who wants this order waits meanwhile.
+// It returns an error wrapping ErrOrderNotFound if there is no such order.
+func (r *Orders) Update(ctx context.Context, id uuid.UUID, change func(*domain.Order) error) error {
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("mark line item %s ready: %w", id, err)
+		return fmt.Errorf("begin transaction: %w", err)
 	}
-	n, err := res.RowsAffected()
+
+	// After Commit, Rollback does nothing and returns sql.ErrTxDone.
+	defer func() { _ = tx.Rollback() }()
+
+	o, err := loadOrder(ctx, tx, selectOrderForUpdate, id)
 	if err != nil {
-		return fmt.Errorf("mark line item %s ready: %w", id, err)
+		return err
 	}
-	if n == 0 {
-		return fmt.Errorf("%w: %s", ErrLineItemNotFound, id)
+
+	if err = change(o); err != nil {
+		return err
+	}
+
+	if _, err = tx.ExecContext(ctx, updateOrderStatus, o.ID, string(o.Status())); err != nil {
+		return fmt.Errorf("update order %s: %w", o.ID, err)
+	}
+
+	for _, item := range o.LineItems() {
+		if _, err = tx.ExecContext(ctx, updateItemStatus, item.ID, string(item.Status)); err != nil {
+			return fmt.Errorf("update line item %s: %w", item.ID, err)
+		}
+	}
+
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
 }

@@ -265,6 +265,9 @@ func TestRunPublishesOrder(t *testing.T) {
 	if !strings.Contains(logOutput, "item ready") {
 		t.Errorf("expected log output to contain 'item ready', got %s", logOutput)
 	}
+	if !strings.Contains(logOutput, `msg="order fulfilled"`) {
+		t.Errorf("expected log output to contain 'order fulfilled', got %s", logOutput)
+	}
 }
 
 func TestRunFailsWithoutPostgres(t *testing.T) {

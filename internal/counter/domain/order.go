@@ -118,6 +118,29 @@ func (o *Order) AddLineItem(itemType string, price float64, station Station) err
 	return nil
 }
 
+// MarkItemReady records that the line item with the given ID is made.
+// When the last item of the order is made, the order is fulfilled.
+// Marking an item that is ready already changes nothing, so an event that arrives twice does no harm.
+// It returns an error wrapping ErrLineItemNotFound if the order has no such item.
+func (o *Order) MarkItemReady(id uuid.UUID) error {
+	fmt.Println(id)
+	fmt.Printf("%+v\n", o)
+	i := slices.IndexFunc(o.lineItems, func(item LineItem) bool { return item.ID == id })
+	if i == -1 {
+		return fmt.Errorf("%w: %s in order %s", ErrLineItemNotFound, id, o.ID)
+	}
+	o.lineItems[i].Status = ItemReady
+
+	// If no line item is pending, the order is fulfilled.
+	notReady := func(item LineItem) bool { return item.Status != ItemReady }
+	if !slices.ContainsFunc(o.lineItems, notReady) {
+		o.status = OrderFulfilled
+	}
+	fmt.Printf("%+v\n", o)
+	fmt.Println("---------")
+	return nil
+}
+
 // LineItems returns a copy of the items of the order, in the order they were added.
 func (o *Order) LineItems() []LineItem {
 	return slices.Clone(o.lineItems)
