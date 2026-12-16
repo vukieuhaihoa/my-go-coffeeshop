@@ -36,10 +36,11 @@ func New(orders OrderRepository, log logger.Logger) *Tracker {
 	return &Tracker{orders: orders, log: log}
 }
 
-// DrinkReady handles a DrinkReady event: it marks the line item ready, and the order fulfilled
-// if that was its last item. It has the signature of rabbitmq.Handler, so it can be passed to rabbitmq.Consume.
-func (t *Tracker) DrinkReady(ctx context.Context, body []byte) error {
-	var e event.DrinkReady
+// ItemReady handles a DrinkReady or a FoodReady event, read as the event.ItemReady they are both made from.
+// It marks the line item ready, and the order fulfilled if that was its last item.
+// It has the signature of rabbitmq.Handler, so it can be passed to rabbitmq.Consume.
+func (t *Tracker) ItemReady(ctx context.Context, body []byte) error {
+	var e event.ItemReady
 	if err := json.Unmarshal(body, &e); err != nil {
 		return fmt.Errorf("decode event: %w", err)
 	}

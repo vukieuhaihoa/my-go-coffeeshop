@@ -56,3 +56,19 @@ func TestDeclareRefusesAnExchangeOfAnotherKind(t *testing.T) {
 		t.Errorf("error = %v, want AMQP error %d (PRECONDITION_FAILED)", err, amqp.PreconditionFailed)
 	}
 }
+
+func TestDeclareSendsWhatIsReadyToTheCounter(t *testing.T) {
+	ch := rabbitmqtest.Channel(t, rabbitmqtest.URL(t))
+	topo := rabbitmqtest.Topology(t, ch)
+	// One queue, two bindings: whichever station is done, the counter hears it.
+	for _, key := range []string{event.DrinkReadyKey, event.FoodReadyKey} {
+		err := ch.PublishWithContext(context.Background(), topo.Exchange, key, false, false,
+			amqp.Publishing{Body: []byte(key)})
+		if err != nil {
+			t.Fatalf("publish %s: %v", key, err)
+		}
+		if d := rabbitmqtest.Receive(t, ch, topo.CounterQueue); string(d.Body) != key {
+			t.Errorf("counter queue gave %q, want %q", d.Body, key)
+		}
+	}
+}

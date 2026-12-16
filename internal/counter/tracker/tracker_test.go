@@ -3,12 +3,14 @@ package tracker
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
 
@@ -58,16 +60,19 @@ func newTracker(t *testing.T, orders OrderRepository) (*Tracker, *bytes.Buffer) 
 	return New(orders, lg), &buf
 }
 
-func TestDrinkReadyFulfilsTheOrderWithItsLastDrink(t *testing.T) {
-	o := newOrder(t, "LATTE", "ESPRESSO")
+func TestItemReadyFulfilsTheOrderWithItsLastItem(t *testing.T) {
+	o := newOrder(t, "LATTE")
+	if err := o.AddLineItem("CROISSANT", 3.25, domain.Kitchen); err != nil {
+		t.Fatalf("AddLineItem(CROISSANT): %v", err)
+	}
 	tr, buf := newTracker(t, &fakeOrders{order: o})
-	latte, espresso := o.LineItems()[0].ID, o.LineItems()[1].ID
+	latte, croissant := o.LineItems()[0].ID, o.LineItems()[1].ID
 	const fulfilled = `msg="order fulfilled"`
-
 	ctx := context.Background()
-	// TODO: DrinkReady cho LATTE → không lỗi; o.Status() là OrderPlaced; log KHÔNG có fulfilled
-	if err := tr.DrinkReady(ctx, drinkReady(t, o.ID, latte)); err != nil {
-		t.Fatalf("DrinkReady: %v", err)
+
+	// The barista is done first: the order still waits for the croissant.
+	if err := tr.ItemReady(ctx, drinkReady(t, o.ID, latte)); err != nil {
+		t.Fatalf("ItemReady(DrinkReady): %v", err)
 	}
 	if o.Status() != domain.OrderPlaced {
 		t.Errorf("o.Status() = %v, want %v", o.Status(), domain.OrderPlaced)
@@ -76,27 +81,31 @@ func TestDrinkReadyFulfilsTheOrderWithItsLastDrink(t *testing.T) {
 		t.Errorf("log has %d fulfilled, want 0", count)
 	}
 
-	// TODO: DrinkReady cho ESPRESSO → không lỗi; OrderFulfilled; strings.Count(log, fulfilled) == 1
-	if err := tr.DrinkReady(ctx, drinkReady(t, o.ID, espresso)); err != nil {
-		t.Fatalf("DrinkReady again: %v", err)
+	// The kitchen sends a FoodReady: the same JSON as a DrinkReady, so the tracker reads it the same way.
+	food, err := json.Marshal(event.FoodReady{OrderID: o.ID, LineItemID: croissant, ItemType: "CROISSANT"})
+	if err != nil {
+		t.Fatalf("marshal FoodReady: %v", err)
+	}
+	if err := tr.ItemReady(ctx, food); err != nil {
+		t.Fatalf("ItemReady(FoodReady): %v", err)
 	}
 	if o.Status() != domain.OrderFulfilled {
 		t.Errorf("o.Status() = %v, want %v", o.Status(), domain.OrderFulfilled)
 	}
 	if count := bytes.Count(buf.Bytes(), []byte(fulfilled)); count != 1 {
-		t.Errorf("log has %d fulfilled after second DrinkReady, want 1", count)
+		t.Errorf("log has %d fulfilled after FoodReady, want 1", count)
 	}
 
-	// TODO: DrinkReady cho ESPRESSO lần nữa → không lỗi; strings.Count vẫn là 1
-	if err := tr.DrinkReady(ctx, drinkReady(t, o.ID, espresso)); err != nil {
-		t.Fatalf("DrinkReady third time: %v", err)
+	// The same FoodReady once more, as when RabbitMQ delivers a message twice: still one "order fulfilled".
+	if err := tr.ItemReady(ctx, food); err != nil {
+		t.Fatalf("ItemReady(FoodReady) again: %v", err)
 	}
 	if count := bytes.Count(buf.Bytes(), []byte(fulfilled)); count != 1 {
-		t.Errorf("log has %d fulfilled after third DrinkReady, want 1", count)
+		t.Errorf("log has %d fulfilled after FoodReady again, want 1", count)
 	}
 }
 
-func TestDrinkReadyErrors(t *testing.T) {
+func TestItemReadyErrors(t *testing.T) {
 	o := newOrder(t, "LATTE")
 	latte := o.LineItems()[0].ID
 
@@ -115,7 +124,7 @@ func TestDrinkReadyErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tr, _ := newTracker(t, tt.orders)
-			err := tr.DrinkReady(context.Background(), tt.body)
+			err := tr.ItemReady(context.Background(), tt.body)
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
