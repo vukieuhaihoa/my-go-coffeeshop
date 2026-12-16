@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -29,6 +31,10 @@ type fakeOrders struct {
 	hasDeadline bool
 	pub         *spyPublisher
 	sentAtSave  int
+
+	recent    []*domain.Order // what Recent returns
+	recentErr error           // what Recent fails with
+	gotLimit  int             // the limit Recent was called with
 }
 
 func (f *fakeOrders) Save(ctx context.Context, o *domain.Order) error {
@@ -41,6 +47,11 @@ func (f *fakeOrders) Save(ctx context.Context, o *domain.Order) error {
 	}
 	f.saved = append(f.saved, o)
 	return nil
+}
+
+func (f *fakeOrders) Recent(_ context.Context, limit int) ([]*domain.Order, error) {
+	f.gotLimit = limit
+	return f.recent, f.recentErr
 }
 
 // fakeMenu answers Prices from a map and remembers what it was asked.
@@ -332,5 +343,90 @@ func TestPlaceOrderSavesBeforePublishing(t *testing.T) {
 	}
 	if left := time.Until(orders.deadline); left > saveTimeout {
 		t.Errorf("orders deadline is %v away, want at most %v", left, saveTimeout)
+	}
+}
+
+func TestListOrders(t *testing.T) {
+	latte := domain.LineItem{ID: uuid.New(), ItemType: "LATTE", Price: 4.5, Station: domain.Barista, Status: domain.ItemReady}
+	croissant := domain.LineItem{ID: uuid.New(), ItemType: "CROISSANT", Price: 3.25, Station: domain.Kitchen, Status: domain.ItemPending}
+	placedAt := time.Date(2026, 12, 14, 9, 30, 0, 0, time.UTC)
+	o := domain.RestoreOrder(uuid.New(), "ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "", domain.OrderPlaced,
+		placedAt, []domain.LineItem{latte, croissant})
+
+	// TODO: orders := &fakeOrders{recent: ...}; gọi ListOrders với request rỗng
+	orders := &fakeOrders{recent: []*domain.Order{o}}
+	got, err := newServer(t, newMenu(), orders, nil).ListOrders(context.Background(), &counterv1.ListOrdersRequest{})
+	if err != nil {
+		t.Fatalf("list orders: %v", err)
+	}
+	if orders.gotLimit != defaultListLimit {
+		t.Errorf("got limit %d, want %d", orders.gotLimit, defaultListLimit)
+	}
+	if len(got.Orders) != 1 {
+		t.Fatalf("got %d orders, want 1", len(got.Orders))
+	}
+	// TODO: đúng 1 order; kiểm tra Id, OrderSource (ORDER_SOURCE_WEB), Location, Status (PLACED),
+	//       PlacedAt (got.GetPlacedAt().AsTime().Equal(placedAt)), Total (7.75)
+	// TODO: trạng thái hai món là READY, PENDING (gợi ý: lo.Map ra []counterv1.ItemStatus rồi slices.Equal)
+	if got.Orders[0].Id != o.ID.String() {
+		t.Errorf("got order ID %s, want %s", got.Orders[0].Id, o.ID.String())
+	}
+	if got.Orders[0].OrderSource != commonv1.OrderSource_ORDER_SOURCE_WEB {
+		t.Errorf("got order source %v, want ORDER_SOURCE_WEB", got.Orders[0].OrderSource)
+	}
+	if got.Orders[0].Location != commonv1.Location_LOCATION_ATLANTA {
+		t.Errorf("got location %v, want LOCATION_ATLANTA", got.Orders[0].Location)
+	}
+	if got.Orders[0].Status != counterv1.OrderStatus_ORDER_STATUS_PLACED {
+		t.Errorf("got status %v, want ORDER_STATUS_PLACED", got.Orders[0].Status)
+	}
+	if !got.Orders[0].PlacedAt.AsTime().Equal(placedAt) {
+		t.Errorf("got placed at %v, want %v", got.Orders[0].PlacedAt.AsTime(), placedAt)
+	}
+	if got.Orders[0].Total != 7.75 {
+		t.Errorf("got total %v, want 7.75", got.Orders[0].Total)
+	}
+	gotStatuses := lo.Map(got.Orders[0].LineItems, func(item *counterv1.LineItem, _ int) counterv1.ItemStatus {
+		return item.Status
+	})
+	wantStatuses := []counterv1.ItemStatus{counterv1.ItemStatus_ITEM_STATUS_READY, counterv1.ItemStatus_ITEM_STATUS_PENDING}
+	if !slices.Equal(gotStatuses, wantStatuses) {
+		t.Errorf("got item statuses %v, want %v", gotStatuses, wantStatuses)
+	}
+}
+
+func TestListOrdersLimit(t *testing.T) {
+	tests := []struct {
+		limit     int32
+		wantLimit int        // what Recent must be asked for
+		wantCode  codes.Code // codes.OK: no error
+	}{
+		{0, defaultListLimit, codes.OK},
+		{5, 5, codes.OK},
+		{maxListLimit, maxListLimit, codes.OK},
+		{-1, 0, codes.InvalidArgument},
+		{maxListLimit + 1, 0, codes.InvalidArgument},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.limit), func(t *testing.T) {
+			orders := &fakeOrders{}
+			_, err := newServer(t, newMenu(), orders, nil).ListOrders(context.Background(), &counterv1.ListOrdersRequest{
+				Limit: tt.limit,
+			})
+			if status.Code(err) != tt.wantCode {
+				t.Errorf("code = %v, want %v (error: %v)", status.Code(err), tt.wantCode, err)
+			}
+			if orders.gotLimit != tt.wantLimit {
+				t.Errorf("got limit %d, want %d", orders.gotLimit, tt.wantLimit)
+			}
+		})
+	}
+}
+
+func TestListOrdersStoreFails(t *testing.T) {
+	orders := &fakeOrders{recentErr: errors.New("connection refused")}
+	_, err := newServer(t, newMenu(), orders, nil).ListOrders(context.Background(), &counterv1.ListOrdersRequest{})
+	if status.Code(err) != codes.Unavailable {
+		t.Errorf("code = %v, want %v (error: %v)", status.Code(err), codes.Unavailable, err)
 	}
 }

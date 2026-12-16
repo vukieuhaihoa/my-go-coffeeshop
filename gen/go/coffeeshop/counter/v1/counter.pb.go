@@ -11,6 +11,7 @@ import (
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -22,6 +23,108 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// OrderStatus cho biết order đã tới đâu.
+type OrderStatus int32
+
+const (
+	OrderStatus_ORDER_STATUS_UNSPECIFIED OrderStatus = 0
+	// ORDER_STATUS_PLACED: còn món chưa làm xong.
+	OrderStatus_ORDER_STATUS_PLACED OrderStatus = 1
+	// ORDER_STATUS_FULFILLED: mọi món đã làm xong.
+	OrderStatus_ORDER_STATUS_FULFILLED OrderStatus = 2
+)
+
+// Enum value maps for OrderStatus.
+var (
+	OrderStatus_name = map[int32]string{
+		0: "ORDER_STATUS_UNSPECIFIED",
+		1: "ORDER_STATUS_PLACED",
+		2: "ORDER_STATUS_FULFILLED",
+	}
+	OrderStatus_value = map[string]int32{
+		"ORDER_STATUS_UNSPECIFIED": 0,
+		"ORDER_STATUS_PLACED":      1,
+		"ORDER_STATUS_FULFILLED":   2,
+	}
+)
+
+func (x OrderStatus) Enum() *OrderStatus {
+	p := new(OrderStatus)
+	*p = x
+	return p
+}
+
+func (x OrderStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (OrderStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_coffeeshop_counter_v1_counter_proto_enumTypes[0].Descriptor()
+}
+
+func (OrderStatus) Type() protoreflect.EnumType {
+	return &file_coffeeshop_counter_v1_counter_proto_enumTypes[0]
+}
+
+func (x OrderStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use OrderStatus.Descriptor instead.
+func (OrderStatus) EnumDescriptor() ([]byte, []int) {
+	return file_coffeeshop_counter_v1_counter_proto_rawDescGZIP(), []int{0}
+}
+
+// ItemStatus cho biết một món đã làm xong chưa.
+type ItemStatus int32
+
+const (
+	ItemStatus_ITEM_STATUS_UNSPECIFIED ItemStatus = 0
+	ItemStatus_ITEM_STATUS_PENDING     ItemStatus = 1
+	ItemStatus_ITEM_STATUS_READY       ItemStatus = 2
+)
+
+// Enum value maps for ItemStatus.
+var (
+	ItemStatus_name = map[int32]string{
+		0: "ITEM_STATUS_UNSPECIFIED",
+		1: "ITEM_STATUS_PENDING",
+		2: "ITEM_STATUS_READY",
+	}
+	ItemStatus_value = map[string]int32{
+		"ITEM_STATUS_UNSPECIFIED": 0,
+		"ITEM_STATUS_PENDING":     1,
+		"ITEM_STATUS_READY":       2,
+	}
+)
+
+func (x ItemStatus) Enum() *ItemStatus {
+	p := new(ItemStatus)
+	*p = x
+	return p
+}
+
+func (x ItemStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ItemStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_coffeeshop_counter_v1_counter_proto_enumTypes[1].Descriptor()
+}
+
+func (ItemStatus) Type() protoreflect.EnumType {
+	return &file_coffeeshop_counter_v1_counter_proto_enumTypes[1]
+}
+
+func (x ItemStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ItemStatus.Descriptor instead.
+func (ItemStatus) EnumDescriptor() ([]byte, []int) {
+	return file_coffeeshop_counter_v1_counter_proto_rawDescGZIP(), []int{1}
+}
 
 type PlaceOrderRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
@@ -198,11 +301,270 @@ func (x *OrderItem) GetItemType() string {
 	return ""
 }
 
+type ListOrdersRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// limit là số order tối đa muốn nhận. 0 (không gửi) nghĩa là dùng mặc định 20. Lớn nhất là 100.
+	Limit         int32 `protobuf:"varint,1,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListOrdersRequest) Reset() {
+	*x = ListOrdersRequest{}
+	mi := &file_coffeeshop_counter_v1_counter_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListOrdersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListOrdersRequest) ProtoMessage() {}
+
+func (x *ListOrdersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_coffeeshop_counter_v1_counter_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListOrdersRequest.ProtoReflect.Descriptor instead.
+func (*ListOrdersRequest) Descriptor() ([]byte, []int) {
+	return file_coffeeshop_counter_v1_counter_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ListOrdersRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ListOrdersResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Orders        []*Order               `protobuf:"bytes,1,rep,name=orders,proto3" json:"orders,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListOrdersResponse) Reset() {
+	*x = ListOrdersResponse{}
+	mi := &file_coffeeshop_counter_v1_counter_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListOrdersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListOrdersResponse) ProtoMessage() {}
+
+func (x *ListOrdersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_coffeeshop_counter_v1_counter_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListOrdersResponse.ProtoReflect.Descriptor instead.
+func (*ListOrdersResponse) Descriptor() ([]byte, []int) {
+	return file_coffeeshop_counter_v1_counter_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ListOrdersResponse) GetOrders() []*Order {
+	if x != nil {
+		return x.Orders
+	}
+	return nil
+}
+
+// Order là một order mà counter đang giữ.
+type Order struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	OrderSource     v1.OrderSource         `protobuf:"varint,2,opt,name=order_source,json=orderSource,proto3,enum=coffeeshop.common.v1.OrderSource" json:"order_source,omitempty"`
+	Location        v1.Location            `protobuf:"varint,3,opt,name=location,proto3,enum=coffeeshop.common.v1.Location" json:"location,omitempty"`
+	LoyaltyMemberId string                 `protobuf:"bytes,4,opt,name=loyalty_member_id,json=loyaltyMemberId,proto3" json:"loyalty_member_id,omitempty"`
+	Status          OrderStatus            `protobuf:"varint,5,opt,name=status,proto3,enum=coffeeshop.counter.v1.OrderStatus" json:"status,omitempty"`
+	PlacedAt        *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=placed_at,json=placedAt,proto3" json:"placed_at,omitempty"`
+	Total           float64                `protobuf:"fixed64,7,opt,name=total,proto3" json:"total,omitempty"`
+	LineItems       []*LineItem            `protobuf:"bytes,8,rep,name=line_items,json=lineItems,proto3" json:"line_items,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *Order) Reset() {
+	*x = Order{}
+	mi := &file_coffeeshop_counter_v1_counter_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Order) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Order) ProtoMessage() {}
+
+func (x *Order) ProtoReflect() protoreflect.Message {
+	mi := &file_coffeeshop_counter_v1_counter_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Order.ProtoReflect.Descriptor instead.
+func (*Order) Descriptor() ([]byte, []int) {
+	return file_coffeeshop_counter_v1_counter_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Order) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Order) GetOrderSource() v1.OrderSource {
+	if x != nil {
+		return x.OrderSource
+	}
+	return v1.OrderSource(0)
+}
+
+func (x *Order) GetLocation() v1.Location {
+	if x != nil {
+		return x.Location
+	}
+	return v1.Location(0)
+}
+
+func (x *Order) GetLoyaltyMemberId() string {
+	if x != nil {
+		return x.LoyaltyMemberId
+	}
+	return ""
+}
+
+func (x *Order) GetStatus() OrderStatus {
+	if x != nil {
+		return x.Status
+	}
+	return OrderStatus_ORDER_STATUS_UNSPECIFIED
+}
+
+func (x *Order) GetPlacedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.PlacedAt
+	}
+	return nil
+}
+
+func (x *Order) GetTotal() float64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *Order) GetLineItems() []*LineItem {
+	if x != nil {
+		return x.LineItems
+	}
+	return nil
+}
+
+// LineItem là một món của order.
+type LineItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ItemType      string                 `protobuf:"bytes,2,opt,name=item_type,json=itemType,proto3" json:"item_type,omitempty"`
+	Price         float64                `protobuf:"fixed64,3,opt,name=price,proto3" json:"price,omitempty"`
+	Status        ItemStatus             `protobuf:"varint,4,opt,name=status,proto3,enum=coffeeshop.counter.v1.ItemStatus" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LineItem) Reset() {
+	*x = LineItem{}
+	mi := &file_coffeeshop_counter_v1_counter_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LineItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LineItem) ProtoMessage() {}
+
+func (x *LineItem) ProtoReflect() protoreflect.Message {
+	mi := &file_coffeeshop_counter_v1_counter_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LineItem.ProtoReflect.Descriptor instead.
+func (*LineItem) Descriptor() ([]byte, []int) {
+	return file_coffeeshop_counter_v1_counter_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *LineItem) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *LineItem) GetItemType() string {
+	if x != nil {
+		return x.ItemType
+	}
+	return ""
+}
+
+func (x *LineItem) GetPrice() float64 {
+	if x != nil {
+		return x.Price
+	}
+	return 0
+}
+
+func (x *LineItem) GetStatus() ItemStatus {
+	if x != nil {
+		return x.Status
+	}
+	return ItemStatus_ITEM_STATUS_UNSPECIFIED
+}
+
 var File_coffeeshop_counter_v1_counter_proto protoreflect.FileDescriptor
 
 const file_coffeeshop_counter_v1_counter_proto_rawDesc = "" +
 	"\n" +
-	"#coffeeshop/counter/v1/counter.proto\x12\x15coffeeshop.counter.v1\x1a!coffeeshop/common/v1/common.proto\x1a\x1cgoogle/api/annotations.proto\"\xcf\x02\n" +
+	"#coffeeshop/counter/v1/counter.proto\x12\x15coffeeshop.counter.v1\x1a!coffeeshop/common/v1/common.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcf\x02\n" +
 	"\x11PlaceOrderRequest\x12D\n" +
 	"\forder_source\x18\x01 \x01(\x0e2!.coffeeshop.common.v1.OrderSourceR\vorderSource\x12:\n" +
 	"\blocation\x18\x02 \x01(\x0e2\x1e.coffeeshop.common.v1.LocationR\blocation\x12*\n" +
@@ -213,10 +575,40 @@ const file_coffeeshop_counter_v1_counter_proto_rawDesc = "" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\x01R\x05total\"(\n" +
 	"\tOrderItem\x12\x1b\n" +
-	"\titem_type\x18\x01 \x01(\tR\bitemType2\x8e\x01\n" +
+	"\titem_type\x18\x01 \x01(\tR\bitemType\")\n" +
+	"\x11ListOrdersRequest\x12\x14\n" +
+	"\x05limit\x18\x01 \x01(\x05R\x05limit\"J\n" +
+	"\x12ListOrdersResponse\x124\n" +
+	"\x06orders\x18\x01 \x03(\v2\x1c.coffeeshop.counter.v1.OrderR\x06orders\"\x90\x03\n" +
+	"\x05Order\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12D\n" +
+	"\forder_source\x18\x02 \x01(\x0e2!.coffeeshop.common.v1.OrderSourceR\vorderSource\x12:\n" +
+	"\blocation\x18\x03 \x01(\x0e2\x1e.coffeeshop.common.v1.LocationR\blocation\x12*\n" +
+	"\x11loyalty_member_id\x18\x04 \x01(\tR\x0floyaltyMemberId\x12:\n" +
+	"\x06status\x18\x05 \x01(\x0e2\".coffeeshop.counter.v1.OrderStatusR\x06status\x127\n" +
+	"\tplaced_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\bplacedAt\x12\x14\n" +
+	"\x05total\x18\a \x01(\x01R\x05total\x12>\n" +
+	"\n" +
+	"line_items\x18\b \x03(\v2\x1f.coffeeshop.counter.v1.LineItemR\tlineItems\"\x88\x01\n" +
+	"\bLineItem\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\titem_type\x18\x02 \x01(\tR\bitemType\x12\x14\n" +
+	"\x05price\x18\x03 \x01(\x01R\x05price\x129\n" +
+	"\x06status\x18\x04 \x01(\x0e2!.coffeeshop.counter.v1.ItemStatusR\x06status*`\n" +
+	"\vOrderStatus\x12\x1c\n" +
+	"\x18ORDER_STATUS_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13ORDER_STATUS_PLACED\x10\x01\x12\x1a\n" +
+	"\x16ORDER_STATUS_FULFILLED\x10\x02*Y\n" +
+	"\n" +
+	"ItemStatus\x12\x1b\n" +
+	"\x17ITEM_STATUS_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13ITEM_STATUS_PENDING\x10\x01\x12\x15\n" +
+	"\x11ITEM_STATUS_READY\x10\x022\x89\x02\n" +
 	"\x0eCounterService\x12|\n" +
 	"\n" +
-	"PlaceOrder\x12(.coffeeshop.counter.v1.PlaceOrderRequest\x1a).coffeeshop.counter.v1.PlaceOrderResponse\"\x19\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/api/ordersB\xf0\x01\n" +
+	"PlaceOrder\x12(.coffeeshop.counter.v1.PlaceOrderRequest\x1a).coffeeshop.counter.v1.PlaceOrderResponse\"\x19\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/api/orders\x12y\n" +
+	"\n" +
+	"ListOrders\x12(.coffeeshop.counter.v1.ListOrdersRequest\x1a).coffeeshop.counter.v1.ListOrdersResponse\"\x16\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/api/ordersB\xf0\x01\n" +
 	"\x19com.coffeeshop.counter.v1B\fCounterProtoP\x01ZOgithub.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1;counterv1\xa2\x02\x03CCX\xaa\x02\x15Coffeeshop.Counter.V1\xca\x02\x15Coffeeshop\\Counter\\V1\xe2\x02!Coffeeshop\\Counter\\V1\\GPBMetadata\xea\x02\x17Coffeeshop::Counter::V1b\x06proto3"
 
 var (
@@ -231,26 +623,43 @@ func file_coffeeshop_counter_v1_counter_proto_rawDescGZIP() []byte {
 	return file_coffeeshop_counter_v1_counter_proto_rawDescData
 }
 
-var file_coffeeshop_counter_v1_counter_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_coffeeshop_counter_v1_counter_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_coffeeshop_counter_v1_counter_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_coffeeshop_counter_v1_counter_proto_goTypes = []any{
-	(*PlaceOrderRequest)(nil),  // 0: coffeeshop.counter.v1.PlaceOrderRequest
-	(*PlaceOrderResponse)(nil), // 1: coffeeshop.counter.v1.PlaceOrderResponse
-	(*OrderItem)(nil),          // 2: coffeeshop.counter.v1.OrderItem
-	(v1.OrderSource)(0),        // 3: coffeeshop.common.v1.OrderSource
-	(v1.Location)(0),           // 4: coffeeshop.common.v1.Location
+	(OrderStatus)(0),              // 0: coffeeshop.counter.v1.OrderStatus
+	(ItemStatus)(0),               // 1: coffeeshop.counter.v1.ItemStatus
+	(*PlaceOrderRequest)(nil),     // 2: coffeeshop.counter.v1.PlaceOrderRequest
+	(*PlaceOrderResponse)(nil),    // 3: coffeeshop.counter.v1.PlaceOrderResponse
+	(*OrderItem)(nil),             // 4: coffeeshop.counter.v1.OrderItem
+	(*ListOrdersRequest)(nil),     // 5: coffeeshop.counter.v1.ListOrdersRequest
+	(*ListOrdersResponse)(nil),    // 6: coffeeshop.counter.v1.ListOrdersResponse
+	(*Order)(nil),                 // 7: coffeeshop.counter.v1.Order
+	(*LineItem)(nil),              // 8: coffeeshop.counter.v1.LineItem
+	(v1.OrderSource)(0),           // 9: coffeeshop.common.v1.OrderSource
+	(v1.Location)(0),              // 10: coffeeshop.common.v1.Location
+	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
 }
 var file_coffeeshop_counter_v1_counter_proto_depIdxs = []int32{
-	3, // 0: coffeeshop.counter.v1.PlaceOrderRequest.order_source:type_name -> coffeeshop.common.v1.OrderSource
-	4, // 1: coffeeshop.counter.v1.PlaceOrderRequest.location:type_name -> coffeeshop.common.v1.Location
-	2, // 2: coffeeshop.counter.v1.PlaceOrderRequest.barista_items:type_name -> coffeeshop.counter.v1.OrderItem
-	2, // 3: coffeeshop.counter.v1.PlaceOrderRequest.kitchen_items:type_name -> coffeeshop.counter.v1.OrderItem
-	0, // 4: coffeeshop.counter.v1.CounterService.PlaceOrder:input_type -> coffeeshop.counter.v1.PlaceOrderRequest
-	1, // 5: coffeeshop.counter.v1.CounterService.PlaceOrder:output_type -> coffeeshop.counter.v1.PlaceOrderResponse
-	5, // [5:6] is the sub-list for method output_type
-	4, // [4:5] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	9,  // 0: coffeeshop.counter.v1.PlaceOrderRequest.order_source:type_name -> coffeeshop.common.v1.OrderSource
+	10, // 1: coffeeshop.counter.v1.PlaceOrderRequest.location:type_name -> coffeeshop.common.v1.Location
+	4,  // 2: coffeeshop.counter.v1.PlaceOrderRequest.barista_items:type_name -> coffeeshop.counter.v1.OrderItem
+	4,  // 3: coffeeshop.counter.v1.PlaceOrderRequest.kitchen_items:type_name -> coffeeshop.counter.v1.OrderItem
+	7,  // 4: coffeeshop.counter.v1.ListOrdersResponse.orders:type_name -> coffeeshop.counter.v1.Order
+	9,  // 5: coffeeshop.counter.v1.Order.order_source:type_name -> coffeeshop.common.v1.OrderSource
+	10, // 6: coffeeshop.counter.v1.Order.location:type_name -> coffeeshop.common.v1.Location
+	0,  // 7: coffeeshop.counter.v1.Order.status:type_name -> coffeeshop.counter.v1.OrderStatus
+	11, // 8: coffeeshop.counter.v1.Order.placed_at:type_name -> google.protobuf.Timestamp
+	8,  // 9: coffeeshop.counter.v1.Order.line_items:type_name -> coffeeshop.counter.v1.LineItem
+	1,  // 10: coffeeshop.counter.v1.LineItem.status:type_name -> coffeeshop.counter.v1.ItemStatus
+	2,  // 11: coffeeshop.counter.v1.CounterService.PlaceOrder:input_type -> coffeeshop.counter.v1.PlaceOrderRequest
+	5,  // 12: coffeeshop.counter.v1.CounterService.ListOrders:input_type -> coffeeshop.counter.v1.ListOrdersRequest
+	3,  // 13: coffeeshop.counter.v1.CounterService.PlaceOrder:output_type -> coffeeshop.counter.v1.PlaceOrderResponse
+	6,  // 14: coffeeshop.counter.v1.CounterService.ListOrders:output_type -> coffeeshop.counter.v1.ListOrdersResponse
+	13, // [13:15] is the sub-list for method output_type
+	11, // [11:13] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_coffeeshop_counter_v1_counter_proto_init() }
@@ -263,13 +672,14 @@ func file_coffeeshop_counter_v1_counter_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_coffeeshop_counter_v1_counter_proto_rawDesc), len(file_coffeeshop_counter_v1_counter_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   3,
+			NumEnums:      2,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_coffeeshop_counter_v1_counter_proto_goTypes,
 		DependencyIndexes: file_coffeeshop_counter_v1_counter_proto_depIdxs,
+		EnumInfos:         file_coffeeshop_counter_v1_counter_proto_enumTypes,
 		MessageInfos:      file_coffeeshop_counter_v1_counter_proto_msgTypes,
 	}.Build()
 	File_coffeeshop_counter_v1_counter_proto = out.File

@@ -29,6 +29,8 @@ type nopOrders struct{}
 
 func (nopOrders) Save(context.Context, *domain.Order) error { return nil }
 
+func (nopOrders) Recent(context.Context, int) ([]*domain.Order, error) { return nil, nil }
+
 // nopPublisher accepts every message and sends it nowhere.
 type nopPublisher struct{}
 
@@ -180,6 +182,33 @@ func TestGatewayCounter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req, err := http.NewRequest(http.MethodPost, "/v1/api/orders", strings.NewReader(tt.body))
+			if err != nil {
+				t.Fatalf("failed to create request: %v", err)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			t.Logf("response body: %s", w.Body.String())
+			if w.Code != tt.wantStatus {
+				t.Errorf("got status %d, want %d", w.Code, tt.wantStatus)
+			}
+		})
+	}
+}
+
+func TestGatewayListOrders(t *testing.T) {
+	h := newTestGateway(t)
+	tests := []struct {
+		url        string
+		wantStatus int
+	}{
+		{"/v1/api/orders", 200},
+		{"/v1/api/orders?limit=5", 200},
+		{"/v1/api/orders?limit=101", 400},
+		{"/v1/api/orders?limit=five", 400},
+	}
+	for _, tt := range tests {
+		t.Run(tt.url, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, tt.url, http.NoBody)
 			if err != nil {
 				t.Fatalf("failed to create request: %v", err)
 			}

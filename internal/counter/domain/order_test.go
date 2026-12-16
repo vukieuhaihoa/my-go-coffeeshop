@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -133,9 +134,12 @@ func TestRestoreOrderKeepsIDsAndRecordsNoEvents(t *testing.T) {
 		{ID: uuid.New(), ItemType: "CROISSANT", Price: 3.25, Station: Kitchen},
 	}
 	id := uuid.New()
-	order := RestoreOrder(id, "ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id", time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC), lineItems)
+	order := RestoreOrder(id, "ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id", OrderFulfilled, time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC), lineItems)
 	if order.ID != id {
 		t.Fatalf("expected order ID %v, got %v", id, order.ID)
+	}
+	if order.Status() != OrderFulfilled {
+		t.Errorf("expected order status Fulfilled, got %s", order.Status())
 	}
 
 	if len(order.LineItems()) != 2 {
@@ -168,5 +172,71 @@ func TestRestoreOrderKeepsIDsAndRecordsNoEvents(t *testing.T) {
 	lineItems[0].ItemType = "CHANGED"
 	if order.LineItems()[0].ItemType != "LATTE" {
 		t.Errorf("expected original line item to be unchanged, got %s", order.LineItems()[0].ItemType)
+	}
+}
+
+func TestNewOrderIsPlaced(t *testing.T) {
+	order := NewOrder("ORDER_SOURCE_TEST", "LOCATION_TEST", "loyalty-member-id")
+	if order.Status() != OrderPlaced {
+		t.Errorf("expected new order to have status Placed, got %s", order.Status())
+	}
+}
+
+func TestOrderMarkItemReady(t *testing.T) {
+	o := NewOrder("ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "")
+	if err := o.AddLineItem("LATTE", 4.5, Barista); err != nil {
+		t.Fatalf("failed to add LATTE: %v", err)
+	}
+	if err := o.AddLineItem("ESPRESSO", 4.5, Barista); err != nil {
+		t.Fatalf("failed to add ESPRESSO: %v", err)
+	}
+
+	latte, espresso := o.LineItems()[0].ID, o.LineItems()[1].ID
+	steps := []struct {
+		name       string
+		id         uuid.UUID
+		wantItems  []ItemStatus
+		wantStatus OrderStatus
+	}{
+		{"first drink", latte, []ItemStatus{ItemReady, ItemPending}, OrderPlaced},
+		{"first drink again", latte, []ItemStatus{ItemReady, ItemPending}, OrderPlaced},
+		{"last drink", espresso, []ItemStatus{ItemReady, ItemReady}, OrderFulfilled},
+		{"last drink again", espresso, []ItemStatus{ItemReady, ItemReady}, OrderFulfilled},
+	}
+
+	for _, step := range steps {
+		err := o.MarkItemReady(step.id)
+		if err != nil {
+			t.Fatalf("%s: failed to mark item as ready: %v", step.name, err)
+		}
+
+		got := []ItemStatus{o.LineItems()[0].Status, o.LineItems()[1].Status}
+		if !slices.Equal(got, step.wantItems) {
+			t.Errorf("%s: expected item statuses %v, got %v", step.name, step.wantItems, got)
+		}
+		if o.Status() != step.wantStatus {
+			t.Errorf("%s: expected order status %s, got %s", step.name, step.wantStatus, o.Status())
+		}
+	}
+}
+
+func TestOrderMarkItemReadyUnknownItem(t *testing.T) {
+	o := NewOrder("ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "")
+	if err := o.AddLineItem("LATTE", 4.5, Barista); err != nil {
+		t.Fatalf("failed to add LATTE: %v", err)
+	}
+
+	err := o.MarkItemReady(uuid.New())
+	if err == nil {
+		t.Fatalf("expected error when marking unknown item as ready, got nil")
+	}
+	if !errors.Is(err, ErrLineItemNotFound) {
+		t.Errorf("expected error %v, got %v", ErrLineItemNotFound, err)
+	}
+	if o.LineItems()[0].Status != ItemPending {
+		t.Errorf("expected LATTE to be ItemPending, got %s", o.LineItems()[0].Status)
+	}
+	if o.Status() != OrderPlaced {
+		t.Errorf("expected order to be OrderPlaced, got %s", o.Status())
 	}
 }

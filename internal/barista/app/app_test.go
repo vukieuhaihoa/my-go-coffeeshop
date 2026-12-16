@@ -115,7 +115,6 @@ func TestRunMakesADrinkOrderedBeforeItStarted(t *testing.T) {
 	}()
 
 	waitForLog(t, buf, runErr, "drink ready")
-	cancel()
 
 	// The barista tells the counter: the event waits in the counter queue.
 	var ready event.DrinkReady
@@ -128,6 +127,8 @@ func TestRunMakesADrinkOrderedBeforeItStarted(t *testing.T) {
 	if ready.LineItemID != lineItemID {
 		t.Errorf("DrinkReady.LineItemID = %s, want %s", ready.LineItemID, lineItemID)
 	}
+
+	cancel()
 
 	select {
 	case err := <-runErr:

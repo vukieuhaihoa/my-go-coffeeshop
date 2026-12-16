@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	CounterService_PlaceOrder_FullMethodName = "/coffeeshop.counter.v1.CounterService/PlaceOrder"
+	CounterService_ListOrders_FullMethodName = "/coffeeshop.counter.v1.CounterService/ListOrders"
 )
 
 // CounterServiceClient is the client API for CounterService service.
@@ -30,6 +31,8 @@ const (
 type CounterServiceClient interface {
 	// PlaceOrder nhận một order rồi chuyển phần đồ uống cho barista, phần đồ ăn cho kitchen.
 	PlaceOrder(ctx context.Context, in *PlaceOrderRequest, opts ...grpc.CallOption) (*PlaceOrderResponse, error)
+	// ListOrders trả các order mới nhất, order mới đứng trước, kèm trạng thái của order và của từng món.
+	ListOrders(ctx context.Context, in *ListOrdersRequest, opts ...grpc.CallOption) (*ListOrdersResponse, error)
 }
 
 type counterServiceClient struct {
@@ -50,6 +53,16 @@ func (c *counterServiceClient) PlaceOrder(ctx context.Context, in *PlaceOrderReq
 	return out, nil
 }
 
+func (c *counterServiceClient) ListOrders(ctx context.Context, in *ListOrdersRequest, opts ...grpc.CallOption) (*ListOrdersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListOrdersResponse)
+	err := c.cc.Invoke(ctx, CounterService_ListOrders_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CounterServiceServer is the server API for CounterService service.
 // All implementations must embed UnimplementedCounterServiceServer
 // for forward compatibility.
@@ -58,6 +71,8 @@ func (c *counterServiceClient) PlaceOrder(ctx context.Context, in *PlaceOrderReq
 type CounterServiceServer interface {
 	// PlaceOrder nhận một order rồi chuyển phần đồ uống cho barista, phần đồ ăn cho kitchen.
 	PlaceOrder(context.Context, *PlaceOrderRequest) (*PlaceOrderResponse, error)
+	// ListOrders trả các order mới nhất, order mới đứng trước, kèm trạng thái của order và của từng món.
+	ListOrders(context.Context, *ListOrdersRequest) (*ListOrdersResponse, error)
 	mustEmbedUnimplementedCounterServiceServer()
 }
 
@@ -70,6 +85,9 @@ type UnimplementedCounterServiceServer struct{}
 
 func (UnimplementedCounterServiceServer) PlaceOrder(context.Context, *PlaceOrderRequest) (*PlaceOrderResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PlaceOrder not implemented")
+}
+func (UnimplementedCounterServiceServer) ListOrders(context.Context, *ListOrdersRequest) (*ListOrdersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListOrders not implemented")
 }
 func (UnimplementedCounterServiceServer) mustEmbedUnimplementedCounterServiceServer() {}
 func (UnimplementedCounterServiceServer) testEmbeddedByValue()                        {}
@@ -110,6 +128,24 @@ func _CounterService_PlaceOrder_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CounterService_ListOrders_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListOrdersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CounterServiceServer).ListOrders(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CounterService_ListOrders_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CounterServiceServer).ListOrders(ctx, req.(*ListOrdersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CounterService_ServiceDesc is the grpc.ServiceDesc for CounterService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -120,6 +156,10 @@ var CounterService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PlaceOrder",
 			Handler:    _CounterService_PlaceOrder_Handler,
+		},
+		{
+			MethodName: "ListOrders",
+			Handler:    _CounterService_ListOrders_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

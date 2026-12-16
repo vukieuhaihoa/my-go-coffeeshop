@@ -71,3 +71,12 @@ Content-Type: application/json
     }
   ]
 }
+
+### Các order mới nhất (mặc định 20)
+GET {{host}}/v1/api/orders
+
+### 5 order mới nhất
+GET {{host}}/v1/api/orders?limit=5
+
+### limit quá lớn
+GET {{host}}/v1/api/orders?limit=101

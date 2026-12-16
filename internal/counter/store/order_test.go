@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
@@ -104,6 +106,9 @@ func TestSaveThenByIDGivesBackTheSameOrder(t *testing.T) {
 			if !got.PlacedAt.Equal(want.PlacedAt) {
 				t.Errorf("ByID: expected placed at %v, got %v", want.PlacedAt, got.PlacedAt)
 			}
+			if got.Status() != domain.OrderPlaced {
+				t.Errorf("ByID: expected status %s, got %s", domain.OrderPlaced, got.Status())
+			}
 			if !slices.Equal(got.LineItems(), want.LineItems()) {
 				t.Errorf("ByID: expected line items %v, got %v", want.LineItems(), got.LineItems())
 			}
@@ -142,6 +147,7 @@ func TestSaveIsAllOrNothing(t *testing.T) {
 
 	// The second item breaks the CHECK on station, after the order row is already written.
 	bad := domain.RestoreOrder(uuid.Must(uuid.NewV7()), "ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "",
+		domain.OrderPlaced,
 		time.Now(), []domain.LineItem{
 			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: domain.Barista, Status: domain.ItemPending},
 			{ID: uuid.Must(uuid.NewV7()), ItemType: "LATTE", Price: 4.5, Station: "bar", Status: domain.ItemPending}, // invalid station
@@ -178,44 +184,200 @@ func TestByIDUnknownOrder(t *testing.T) {
 	}
 }
 
-func TestMarkItemReady(t *testing.T) {
+// statuses returns the status of each item of o, in order.
+func statuses(o *domain.Order) []domain.ItemStatus {
+	return lo.Map(o.LineItems(), func(item domain.LineItem, _ int) domain.ItemStatus {
+		return item.Status
+	})
+}
+
+// markReady returns a change for Update: it marks the items with the given IDs ready.
+func markReady(ids ...uuid.UUID) func(*domain.Order) error {
+	return func(o *domain.Order) error {
+		for _, id := range ids {
+			if err := o.MarkItemReady(id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// checkStatuses fails the test if the order with the given ID, read back from the database,
+// does not have the item statuses and the order status given.
+func checkStatuses(t *testing.T, orders *Orders, id uuid.UUID, wantItems []domain.ItemStatus, wantOrderStatus domain.OrderStatus) {
+	t.Helper()
+	got, err := orders.ByID(context.Background(), id)
+	if err != nil {
+		t.Fatalf("ByID: %v", err)
+	}
+
+	if !slices.Equal(statuses(got), wantItems) {
+		t.Errorf("ByID: expected item statuses %v, got %v", wantItems, statuses(got))
+	}
+	if got.Status() != wantOrderStatus {
+		t.Errorf("ByID: expected order status %s, got %s", wantOrderStatus, got.Status())
+	}
+}
+
+func TestUpdateSavesTheChanges(t *testing.T) {
 	db := openDB(t)
 	orders := NewOrders(db)
 	ctx := context.Background()
 
-	o := newOrder(t, "")
+	o := newOrder(t, "") // LATTE, CAPPUCCINO, CROISSANT
 	deleteOrder(t, db, o.ID)
 	if err := orders.Save(ctx, o); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	latte := o.LineItems()[0]
 
-	// Twice: the same event may arrive twice, and the second time must not fail.
-	// TODO: gọi orders.MarkItemReady(ctx, latte.ID) hai lần (for range 2), lỗi thì t.Fatalf
-	for i := 0; i < 2; i++ {
-		if err := orders.MarkItemReady(ctx, latte.ID); err != nil {
-			t.Fatalf("MarkItemReady: %v", err)
+	items := o.LineItems()
+	pending, ready := domain.ItemPending, domain.ItemReady
+
+	if err := orders.Update(ctx, o.ID, markReady(items[0].ID)); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	checkStatuses(t, orders, o.ID, []domain.ItemStatus{ready, pending, pending}, domain.OrderPlaced)
+
+	if err := orders.Update(ctx, o.ID, markReady(items[1].ID, items[2].ID)); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if err := orders.Update(ctx, o.ID, markReady(items[1].ID, items[2].ID)); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	checkStatuses(t, orders, o.ID, []domain.ItemStatus{ready, ready, ready}, domain.OrderFulfilled)
+}
+
+func TestUpdateSavesNothingWhenChangeFails(t *testing.T) {
+	db := openDB(t)
+	orders := NewOrders(db)
+	ctx := context.Background()
+
+	o := newOrder(t, "") // LATTE, CAPPUCCINO, CROISSANT
+	deleteOrder(t, db, o.ID)
+	if err := orders.Save(ctx, o); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	errStop := errors.New("stop")
+	err := orders.Update(ctx, o.ID, func(o *domain.Order) error {
+		// The item is marked in memory, but change fails: nothing may be saved.
+		_ = o.MarkItemReady(o.LineItems()[0].ID)
+		return errStop
+	})
+	if !errors.Is(err, errStop) {
+		t.Fatalf("Update: expected error %v, got %v", errStop, err)
+	}
+	checkStatuses(t, orders, o.ID, []domain.ItemStatus{domain.ItemPending, domain.ItemPending, domain.ItemPending}, domain.OrderPlaced)
+}
+
+func TestUpdateUnknownOrder(t *testing.T) {
+	db := openDB(t)
+	orders := NewOrders(db)
+	ctx := context.Background()
+	id := uuid.Must(uuid.NewV7())
+	var called bool
+	err := orders.Update(ctx, id, func(_ *domain.Order) error {
+		called = true
+		return nil
+	})
+	if err == nil {
+		t.Fatal("Update of unknown order: expected an error, got nil")
+	}
+	if !errors.Is(err, ErrOrderNotFound) {
+		t.Fatalf("Update of unknown order: expected error wrapping ErrOrderNotFound, got %v", err)
+	}
+	if called {
+		t.Fatal("Update of unknown order: change was called, want not called")
+	}
+}
+
+// Two stations finish the two drinks of one order at the same moment. Each Update reads the order,
+// waits a little (as if the work took time), then marks its drink. Without the lock, both read
+// "nothing is ready", and the one that writes last puts the other drink back to pending.
+func TestUpdateWaitsForAnotherUpdateOfTheSameOrder(t *testing.T) {
+	db := openDB(t)
+	orders := NewOrders(db)
+	ctx := context.Background()
+
+	o := domain.NewOrder("ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "")
+	for _, name := range []string{"LATTE", "ESPRESSO"} {
+		if err := o.AddLineItem(name, 4.5, domain.Barista); err != nil {
+			t.Fatalf("add %s: %v", name, err)
 		}
 	}
-	// TODO: đọc lại bằng orders.ByID. LATTE phải là domain.ItemReady,
-	//       hai món còn lại (CAPPUCCINO, CROISSANT) vẫn là domain.ItemPending
-	o, err := orders.ByID(ctx, o.ID)
+
+	deleteOrder(t, db, o.ID)
+	if err := orders.Save(ctx, o); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	var g errgroup.Group
+	for _, item := range o.LineItems() {
+		g.Go(func() error {
+			return orders.Update(ctx, o.ID, func(o *domain.Order) error {
+				time.Sleep(50 * time.Millisecond) // the other Update starts meanwhile
+				return o.MarkItemReady(item.ID)
+			})
+		})
+	}
+	if err := g.Wait(); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	ready := domain.ItemReady
+	checkStatuses(t, orders, o.ID, []domain.ItemStatus{ready, ready}, domain.OrderFulfilled)
+}
+
+func TestRecentGivesWholeOrdersNewestFirst(t *testing.T) {
+	db := openDB(t)
+	orders := NewOrders(db)
+	ctx := context.Background()
+
+	// Three orders of three items each, saved one after the other.
+	var saved []*domain.Order
+	for range 3 {
+		o := newOrder(t, "")
+		deleteOrder(t, db, o.ID)
+		if err := orders.Save(ctx, o); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		saved = append(saved, o)
+	}
+
+	// The limit counts orders, not rows: two orders are six rows here.
+	got, err := orders.Recent(ctx, 2)
 	if err != nil {
-		t.Fatalf("ByID: %v", err)
+		t.Fatalf("Recent: %v", err)
 	}
-	if o.LineItems()[0].Status != domain.ItemReady {
-		t.Errorf("expected LATTE to be ready, got %v", o.LineItems()[0].Status)
+	if len(got) != 2 {
+		t.Fatalf("Recent(2): %d orders, want 2", len(got))
 	}
-	if o.LineItems()[1].Status != domain.ItemPending {
-		t.Errorf("expected CAPPUCINO to be pending, got %v", o.LineItems()[1].Status)
+	if got[0].PlacedAt.Before(got[1].PlacedAt) {
+		t.Errorf("Recent(2): placed at %v then %v, want the newest first", got[0].PlacedAt, got[1].PlacedAt)
 	}
-	if o.LineItems()[2].Status != domain.ItemPending {
-		t.Errorf("expected CROISSANT to be pending, got %v", o.LineItems()[2].Status)
+	// Each order comes whole: the same items as ByID reads.
+	for _, o := range got {
+		want, byIDErr := orders.ByID(ctx, o.ID)
+		if byIDErr != nil {
+			t.Fatalf("ByID: %v", byIDErr)
+		}
+		if !slices.Equal(o.LineItems(), want.LineItems()) || o.Status() != want.Status() {
+			t.Errorf("Recent: order %s has items %v, status %s; ByID reads %v, %s",
+				o.ID, o.LineItems(), o.Status(), want.LineItems(), want.Status())
+		}
 	}
-	// TODO: MarkItemReady(ctx, uuid.New()) phải trả lỗi mà errors.Is(err, ErrLineItemNotFound)
-	if err := orders.MarkItemReady(ctx, uuid.Must(uuid.NewV7())); err == nil {
-		t.Fatal("MarkItemReady of unknown line item: expected an error, got nil")
-	} else if !errors.Is(err, ErrLineItemNotFound) {
-		t.Fatalf("MarkItemReady of unknown line item: expected error wrapping ErrLineItemNotFound, got %v", err)
+
+	// Tests of other packages may save orders at the same time, so the two newest orders
+	// are not always ours. Asking for more, ours must all be there, the last saved first.
+	all, err := orders.Recent(ctx, 100)
+	if err != nil {
+		t.Fatalf("Recent: %v", err)
+	}
+	ids := lo.Map(all, func(o *domain.Order, _ int) uuid.UUID { return o.ID })
+	newest, middle, oldest := slices.Index(ids, saved[2].ID), slices.Index(ids, saved[1].ID), slices.Index(ids, saved[0].ID)
+	if newest < 0 || middle < 0 || oldest < 0 || newest > middle || middle > oldest {
+		t.Errorf("Recent(100): our orders at positions %d, %d, %d (-1: missing), want them in that order",
+			newest, middle, oldest)
 	}
 }

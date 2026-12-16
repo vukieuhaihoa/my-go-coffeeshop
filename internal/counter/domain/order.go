@@ -12,6 +12,17 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 )
 
+// OrderStatus says how far an order has got.
+type OrderStatus string
+
+// The statuses of an order.
+const (
+	// OrderPlaced means some items of the order are not made yet.
+	OrderPlaced OrderStatus = "placed"
+	// OrderFulfilled means every item of the order is made.
+	OrderFulfilled OrderStatus = "fulfilled"
+)
+
 // Order is what a customer asked for at one location.
 // It is the aggregate root of its line items: they are added only through AddLineItem,
 // which checks each item and records the event that tells a station to make it.
@@ -22,11 +33,12 @@ type Order struct {
 	LoyaltyMemberID string
 	PlacedAt        time.Time
 
+	status    OrderStatus
 	lineItems []LineItem
 	events    []event.Event
 }
 
-// NewOrder returns an empty order with a new ID.
+// NewOrder returns an empty order with a new ID. Its status is OrderPlaced.
 func NewOrder(orderSource, location, loyaltyMemberID string) *Order {
 	return &Order{
 		ID:              newID(),
@@ -35,21 +47,33 @@ func NewOrder(orderSource, location, loyaltyMemberID string) *Order {
 		LoyaltyMemberID: loyaltyMemberID,
 		// PostgreSQL keeps microseconds. Dropping the rest now means a saved order reads back equal.
 		PlacedAt: time.Now().UTC().Truncate(time.Microsecond),
+
+		status: OrderPlaced,
 	}
 }
 
 // RestoreOrder rebuilds an order that was saved before, from what a repository read back.
 // It keeps the IDs it is given and records no events: nothing new happened to the order.
 // Only repositories should call it; everyone else creates orders with NewOrder.
-func RestoreOrder(id uuid.UUID, orderSource, location, loyaltyMemberID string, placedAt time.Time, items []LineItem) *Order {
+func RestoreOrder(
+	id uuid.UUID, orderSource, location, loyaltyMemberID string,
+	status OrderStatus, placedAt time.Time, items []LineItem,
+) *Order {
 	return &Order{
 		ID:              id,
 		OrderSource:     orderSource,
 		Location:        location,
 		LoyaltyMemberID: loyaltyMemberID,
 		PlacedAt:        placedAt,
-		lineItems:       slices.Clone(items),
+
+		status:    status,
+		lineItems: slices.Clone(items),
 	}
+}
+
+// Status returns the status of the order.
+func (o *Order) Status() OrderStatus {
+	return o.status
 }
 
 // AddLineItem adds one item to the order and records the event for the station that makes it.
@@ -91,6 +115,25 @@ func (o *Order) AddLineItem(itemType string, price float64, station Station) err
 	}
 
 	o.lineItems = append(o.lineItems, item)
+	return nil
+}
+
+// MarkItemReady records that the line item with the given ID is made.
+// When the last item of the order is made, the order is fulfilled.
+// Marking an item that is ready already changes nothing, so an event that arrives twice does no harm.
+// It returns an error wrapping ErrLineItemNotFound if the order has no such item.
+func (o *Order) MarkItemReady(id uuid.UUID) error {
+	i := slices.IndexFunc(o.lineItems, func(item LineItem) bool { return item.ID == id })
+	if i == -1 {
+		return fmt.Errorf("%w: %s in order %s", ErrLineItemNotFound, id, o.ID)
+	}
+	o.lineItems[i].Status = ItemReady
+
+	// If no line item is pending, the order is fulfilled.
+	notReady := func(item LineItem) bool { return item.Status != ItemReady }
+	if !slices.ContainsFunc(o.lineItems, notReady) {
+		o.status = OrderFulfilled
+	}
 	return nil
 }
 
