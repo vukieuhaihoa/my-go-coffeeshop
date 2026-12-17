@@ -1,0 +1,19 @@
+app:
+  name: kitchen-service
+  version: 1.0.0
+
+rabbitmq:
+  url: amqp://guest:guest@localhost:5672/
+  exchange: orders
+  connect_attempts: 10
+
+postgres:
+  # không có mật khẩu: driver đọc từ biến môi trường PGPASSWORD (Makefile lấy từ .env)
+  url: postgres://postgres@localhost:5432/postgres?sslmode=disable&application_name=kitchen
+  max_open_conns: 2
+
+kitchen:
+  cook_time: 3s
+
+logger:
+  log_level: debug

@@ -3,12 +3,20 @@ PROXY_CONFIG_PATH ?= cmd/proxy/config.yml
 COUNTER_CONFIG_PATH ?= cmd/counter/config.yml
 RABBITMQ_TEST_URL ?= amqp://guest:guest@localhost:5672/
 BARISTA_CONFIG_PATH ?= cmd/barista/config.yml
+KITCHEN_CONFIG_PATH ?= cmd/kitchen/config.yml
 
 # Mật khẩu Postgres chỉ nằm trong .env (không commit). Đọc .env để có POSTGRES_USER, POSTGRES_DB, POSTGRES_PASSWORD,
 # rồi đưa mật khẩu cho driver qua biến môi trường PGPASSWORD. Dấu - trước include: không có .env thì bỏ qua.
 -include .env
 export PGPASSWORD = $(POSTGRES_PASSWORD)
 POSTGRES_TEST_URL ?= postgres://$(POSTGRES_USER)@localhost:5432/$(POSTGRES_DB)?sslmode=disable
+
+.PHONY: run-kitchen build-kitchen
+run-kitchen:
+	go run ./cmd/kitchen/ -config $(KITCHEN_CONFIG_PATH)
+
+build-kitchen:
+	go build -o bin/kitchen ./cmd/kitchen
 
 .PHONY: run-barista build-barista
 run-barista:
@@ -55,8 +63,8 @@ test:
 # cần RabbitMQ và Postgres đang chạy: docker compose up -d --wait rabbitmq postgres
 # không cần tạo bảng trước: test tự chạy migration (store.Migrate)
 test-integration:
-	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/ ./internal/counter/store/ ./internal/barista/store/
-	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./internal/counter/app/ ./internal/barista/app/
+	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/ ./internal/counter/store/ ./internal/barista/store/ ./internal/kitchen/store/
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./internal/counter/app/ ./internal/barista/app/ ./internal/kitchen/app/
 	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./pkg/rabbitmq/...
 
 
