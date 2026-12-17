@@ -26,6 +26,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+  
   product:
     build:
       context: .
@@ -87,8 +88,12 @@ services:
     image: my-go-coffeeshop-barista
     environment:
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      DATABASE_URL: postgres://${POSTGRES_USER}@postgres:5432/${POSTGRES_DB}?sslmode=disable&application_name=barista
+      PGPASSWORD: ${POSTGRES_PASSWORD}
     depends_on:
       rabbitmq:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     restart: on-failure
     stop_grace_period: 10s

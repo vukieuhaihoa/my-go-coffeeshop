@@ -55,9 +55,9 @@ test:
 # cần RabbitMQ và Postgres đang chạy: docker compose up -d --wait rabbitmq postgres
 # không cần tạo bảng trước: test tự chạy migration (store.Migrate)
 test-integration:
-	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/ ./internal/counter/store/
-	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./internal/counter/app/
-	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./pkg/rabbitmq/... ./internal/barista/app/
+	POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./pkg/postgres/ ./internal/counter/store/ ./internal/barista/store/
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) POSTGRES_TEST_URL='$(POSTGRES_TEST_URL)' go test -race -cover -count=1 ./internal/counter/app/ ./internal/barista/app/
+	RABBITMQ_TEST_URL=$(RABBITMQ_TEST_URL) go test -race -cover -count=1 ./pkg/rabbitmq/...
 
 
 .PHONY: psql

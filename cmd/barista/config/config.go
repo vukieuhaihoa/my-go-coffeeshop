@@ -14,6 +14,7 @@ type (
 	Config struct {
 		configs.App      `yaml:"app"`
 		configs.RabbitMQ `yaml:"rabbitmq"`
+		configs.Postgres `yaml:"postgres"`
 		Barista          `yaml:"barista"`
 		configs.Log      `yaml:"logger"`
 	}

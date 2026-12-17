@@ -14,7 +14,7 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
 )
 
-// retryDelay is how long the barista waits before trying again to tell the counter a drink is ready.
+// retryDelay is how long the barista waits before trying again to record a drink or to tell the counter.
 const retryDelay = 500 * time.Millisecond
 
 // Publisher sends a message to the order exchange with the given routing key.
@@ -22,11 +22,18 @@ type Publisher interface {
 	Publish(ctx context.Context, routingKey string, body []byte) error
 }
 
+// Drinks keeps a record of the drinks the barista has made.
+type Drinks interface {
+	// Save records that a drink is made. Saving the same line item twice keeps one record.
+	Save(ctx context.Context, drink event.ItemReady) error
+}
+
 // Barista makes drinks one at a time.
 type Barista struct {
 	log        logger.Logger
 	brewTime   time.Duration
 	pub        Publisher
+	drinks     Drinks
 	retryDelay time.Duration
 }
 
@@ -35,14 +42,16 @@ type Barista struct {
 //   - log: The logger to be used for logging within the Barista.
 //   - brewTime: The duration it takes to brew a drink.
 //   - pub: The publisher to be used for publishing messages.
+//   - drinks: The record of the drinks made.
 //
 // Returns:
 //   - A pointer to a Barista instance.
-func New(log logger.Logger, brewTime time.Duration, pub Publisher) *Barista {
+func New(log logger.Logger, brewTime time.Duration, pub Publisher, d Drinks) *Barista {
 	return &Barista{
 		log:        log,
 		brewTime:   brewTime,
 		pub:        pub,
+		drinks:     d,
 		retryDelay: retryDelay,
 	}
 }
@@ -74,33 +83,43 @@ func (b *Barista) Handle(ctx context.Context, body []byte) error {
 
 	b.log.Info("drink ready", "order_id", e.OrderID, "item", e.ItemType, "location", e.Location)
 
-	ready, err := json.Marshal(event.DrinkReady{
+	ready := event.DrinkReady{
 		OrderID:    e.OrderID,
 		LineItemID: e.LineItemID,
 		ItemType:   e.ItemType,
 		ReadyAt:    time.Now().UTC(),
-	})
+	}
+	msg, err := json.Marshal(ready)
 	if err != nil {
 		return fmt.Errorf("marshal drink ready event: %w", err)
 	}
 
-	return b.send(ctx, event.DrinkReadyKey, ready)
+	// The drink is made: from here on, giving up would leave the counter waiting for it forever.
+	err = b.retry(ctx, "record the drink", func() error {
+		return b.drinks.Save(ctx, event.ItemReady(ready))
+	})
+	if err != nil {
+		return err
+	}
+	return b.retry(ctx, "tell the counter", func() error {
+		return b.pub.Publish(ctx, event.DrinkReadyKey, msg)
+	})
 }
 
-// send publishes body, and tries again every retryDelay until it works or ctx is done.
-// The drink is made: giving up would leave the counter waiting for it forever.
-func (b *Barista) send(ctx context.Context, routingKey string, body []byte) error {
+// retry calls try until it works or ctx is done, waiting retryDelay between tries.
+// what says what try does, for the log and the error.
+func (b *Barista) retry(ctx context.Context, what string, try func() error) error {
 	for {
-		err := b.pub.Publish(ctx, routingKey, body)
+		err := try()
 		if err == nil {
 			return nil
 		}
 
-		b.log.Warn("cannot tell the counter yet", "retry_in", b.retryDelay, "error", err)
+		b.log.Warn("cannot "+what+" yet", "retry_in", b.retryDelay, "error", err)
 
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("stop sending drink ready: %w", ctx.Err())
+			return fmt.Errorf("stop trying to %s: %w", what, ctx.Err())
 		case <-time.After(b.retryDelay):
 		}
 	}
