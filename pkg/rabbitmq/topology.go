@@ -38,6 +38,7 @@ func (t Topology) Declare(ch *amqp.Channel) error {
 		{t.BaristaQueue, event.BaristaOrderKey},
 		{t.KitchenQueue, event.KitchenOrderKey},
 		{t.CounterQueue, event.DrinkReadyKey},
+		{t.CounterQueue, event.FoodReadyKey},
 	}
 	for _, b := range bindings {
 		if _, err := ch.QueueDeclare(b.queue, true, false, false, false, nil); err != nil {

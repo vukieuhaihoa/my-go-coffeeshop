@@ -194,6 +194,7 @@ func TestRunPublishesOrder(t *testing.T) {
 		OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
 		Location:     commonv1.Location_LOCATION_ATLANTA,
 		BaristaItems: []*counterv1.OrderItem{{ItemType: "LATTE"}},
+		KitchenItems: []*counterv1.OrderItem{{ItemType: "CROISSANT"}},
 	})
 	if err != nil {
 		t.Fatalf("PlaceOrder: %v", err)
@@ -220,9 +221,21 @@ func TestRunPublishesOrder(t *testing.T) {
 		t.Errorf("expected order ID '%s', got '%s'", res.GetOrderId(), body.OrderID.String())
 	}
 
+	var food event.KitchenOrdered
+	err = json.Unmarshal(rabbitmqtest.Receive(t, ch, topo.KitchenQueue).Body, &food)
+	if err != nil {
+		t.Fatalf("decode KitchenOrdered: %v", err)
+	}
+	if food.ItemType != "CROISSANT" {
+		t.Errorf("expected kitchen item type 'CROISSANT', got '%s'", food.ItemType)
+	}
+	if food.ItemType != "CROISSANT" || food.OrderID != body.OrderID {
+		t.Errorf("KitchenOrdered = %+v, want a CROISSANT of order %s", food, body.OrderID)
+	}
+
 	saved := loadOrder(t, cfg.Postgres.URL, res.GetOrderId())
-	if items := saved.LineItems(); len(items) != 1 || items[0].ItemType != "LATTE" {
-		t.Errorf("saved line items = %v, want one LATTE", items)
+	if items := saved.LineItems(); len(items) != 2 || items[0].ItemType != "LATTE" || items[1].ItemType != "CROISSANT" {
+		t.Errorf("saved order = %+v, want 2 items LATTE and CROISSANT", saved)
 	}
 
 	ready, err := json.Marshal(event.DrinkReady{OrderID: body.OrderID, LineItemID: body.LineItemID, ItemType: "LATTE"})
@@ -237,6 +250,18 @@ func TestRunPublishesOrder(t *testing.T) {
 	}
 
 	waitForItemStatus(t, cfg.Postgres.URL, body.LineItemID, domain.ItemReady)
+
+	// Pretend to be the kitchen too: the croissant is the last item, so the order is fulfilled.
+	foodReady, err := json.Marshal(event.FoodReady{OrderID: food.OrderID, LineItemID: food.LineItemID, ItemType: "CROISSANT"})
+	if err != nil {
+		t.Fatalf("marshal FoodReady: %v", err)
+	}
+	err = ch.PublishWithContext(context.Background(), topo.Exchange, event.FoodReadyKey, false, false,
+		amqp.Publishing{ContentType: "application/json", Body: foodReady})
+	if err != nil {
+		t.Fatalf("publish FoodReady: %v", err)
+	}
+	waitForItemStatus(t, cfg.Postgres.URL, food.LineItemID, domain.ItemReady)
 
 	list, err := client.ListOrders(rpcCtx, &counterv1.ListOrdersRequest{Limit: 100})
 	if err != nil {

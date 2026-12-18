@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS barista.drinks;
+DROP SCHEMA IF EXISTS barista;

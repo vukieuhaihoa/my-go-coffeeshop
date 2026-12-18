@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/vukieuhaihoa/my-go-coffeeshop/cmd/barista/config"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/logger"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/rabbitmq/rabbitmqtest"
 )
 
@@ -53,13 +55,47 @@ func waitForLog(t *testing.T, buf *syncBuffer, runErr <-chan error, want string)
 	}
 }
 
-func testConfig(url, exchange string) *config.Config {
+// postgresURL returns POSTGRES_TEST_URL, or skips the test when it is not set.
+func postgresURL(t *testing.T) string {
+	t.Helper()
+	url := os.Getenv("POSTGRES_TEST_URL")
+	if url == "" {
+		t.Skip("POSTGRES_TEST_URL not set, skipping test")
+	}
+	return url
+}
+
+func testConfig(rabbitURL, exchange, postgresURL string) *config.Config {
 	cfg := &config.Config{}
 	cfg.Name = "barista-test"
-	cfg.URL = url
+	cfg.RabbitMQ.URL = rabbitURL
 	cfg.Exchange = exchange
 	cfg.ConnectAttempts = 1
+
+	cfg.Postgres.URL = postgresURL
+	cfg.MaxOpenConns = 2
+
 	return cfg
+}
+
+func TestRunFailsWithoutPostgres(t *testing.T) {
+	lg, err := logger.NewSlogLogger(&syncBuffer{}, "debug")
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+
+	// Nobody listens on port 1. The timeout stops Open from trying again for 10 seconds.
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	cfg := testConfig("amqp://127.0.0.1:1/", "orders", "postgres://postgres@127.0.0.1:1/postgres?sslmode=disable")
+
+	err = New(cfg, lg).Run(ctx)
+	if err == nil {
+		t.Fatal("Run without PostgreSQL: expected an error, got nil")
+	}
+	if !strings.Contains(err.Error(), "connect postgres") {
+		t.Errorf("Run = %v, want an error containing %q", err, "connect postgres")
+	}
 }
 
 func TestRunFailsWithoutRabbitMQ(t *testing.T) {
@@ -68,7 +104,9 @@ func TestRunFailsWithoutRabbitMQ(t *testing.T) {
 		t.Fatalf("create logger: %v", err)
 	}
 
-	err = New(testConfig("amqp://127.0.0.1:1/", "orders"), lg).Run(context.Background())
+	pgURL := postgresURL(t) // the barista reaches PostgreSQL first
+
+	err = New(testConfig("amqp://127.0.0.1:1/", "orders", pgURL), lg).Run(context.Background())
 	if err == nil {
 		t.Fatal("Run without RabbitMQ: expected an error, got nil")
 	}
@@ -78,6 +116,8 @@ func TestRunFailsWithoutRabbitMQ(t *testing.T) {
 }
 
 func TestRunMakesADrinkOrderedBeforeItStarted(t *testing.T) {
+	pgURL := postgresURL(t)
+
 	url := rabbitmqtest.URL(t)
 	ch := rabbitmqtest.Channel(t, url)
 	topo := rabbitmqtest.Topology(t, ch)
@@ -111,14 +151,14 @@ func TestRunMakesADrinkOrderedBeforeItStarted(t *testing.T) {
 	defer cancel()
 	runErr := make(chan error, 1)
 	go func() {
-		runErr <- New(testConfig(url, topo.Exchange), lg).Run(ctx)
+		runErr <- New(testConfig(url, topo.Exchange, pgURL), lg).Run(ctx)
 	}()
 
 	waitForLog(t, buf, runErr, "drink ready")
 
 	// The barista tells the counter: the event waits in the counter queue.
 	var ready event.DrinkReady
-	if err := json.Unmarshal(rabbitmqtest.Receive(t, ch, topo.CounterQueue).Body, &ready); err != nil {
+	if err = json.Unmarshal(rabbitmqtest.Receive(t, ch, topo.CounterQueue).Body, &ready); err != nil {
 		t.Fatalf("decode DrinkReady: %v", err)
 	}
 	if ready.OrderID != orderID {
@@ -126,6 +166,22 @@ func TestRunMakesADrinkOrderedBeforeItStarted(t *testing.T) {
 	}
 	if ready.LineItemID != lineItemID {
 		t.Errorf("DrinkReady.LineItemID = %s, want %s", ready.LineItemID, lineItemID)
+	}
+
+	// The barista records the drink before it tells the counter, so the row is there already.
+	db, err := postgres.Open(context.Background(), pgURL, postgres.WithRetry(1, 0))
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "DELETE FROM barista.drinks WHERE line_item_id = $1", lineItemID)
+		_ = db.Close()
+	})
+	var itemType string
+	err = db.QueryRowContext(context.Background(),
+		"SELECT item_type FROM barista.drinks WHERE line_item_id = $1", lineItemID).Scan(&itemType)
+	if err != nil || itemType != "LATTE" {
+		t.Errorf("barista.drinks for the line item: %q, %v; want LATTE", itemType, err)
 	}
 
 	cancel()
