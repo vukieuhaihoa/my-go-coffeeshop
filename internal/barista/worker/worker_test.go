@@ -178,11 +178,9 @@ func TestHandleTriesAgainUntilTheCounterIsTold(t *testing.T) {
 		t.Fatalf("Handle() error = %v", err)
 	}
 	t.Log("\n" + buf.String())
-	// TODO: pub.calls == 3, và đúng 1 message được giữ
 	if pub.calls != 3 {
 		t.Errorf("expected 3 calls to publisher, got %d", pub.calls)
 	}
-	// TODO: log có đúng 2 lần "cannot tell the counter yet" (strings.Count)
 	if count := strings.Count(buf.String(), "cannot tell the counter yet"); count != 2 {
 		t.Errorf("expected 2 log entries about cannot tell the counter yet, got %d", count)
 	}

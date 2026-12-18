@@ -353,7 +353,6 @@ func TestListOrders(t *testing.T) {
 	o := domain.RestoreOrder(uuid.New(), "ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "", domain.OrderPlaced,
 		placedAt, []domain.LineItem{latte, croissant})
 
-	// TODO: orders := &fakeOrders{recent: ...}; gọi ListOrders với request rỗng
 	orders := &fakeOrders{recent: []*domain.Order{o}}
 	got, err := newServer(t, newMenu(), orders, nil).ListOrders(context.Background(), &counterv1.ListOrdersRequest{})
 	if err != nil {
@@ -365,9 +364,6 @@ func TestListOrders(t *testing.T) {
 	if len(got.Orders) != 1 {
 		t.Fatalf("got %d orders, want 1", len(got.Orders))
 	}
-	// TODO: đúng 1 order; kiểm tra Id, OrderSource (ORDER_SOURCE_WEB), Location, Status (PLACED),
-	//       PlacedAt (got.GetPlacedAt().AsTime().Equal(placedAt)), Total (7.75)
-	// TODO: trạng thái hai món là READY, PENDING (gợi ý: lo.Map ra []counterv1.ItemStatus rồi slices.Equal)
 	if got.Orders[0].Id != o.ID.String() {
 		t.Errorf("got order ID %s, want %s", got.Orders[0].Id, o.ID.String())
 	}
