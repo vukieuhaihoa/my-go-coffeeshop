@@ -1,9 +1,9 @@
 function initApp() {
   const app = {
-    url: 'http://localhost:5001',
+    url: '',
     time: null,
     activeMenu: 'pos',
-    moneys: [2000, 5000, 10000, 20000, 50000, 100000],
+    moneys: [1, 5, 10, 20, 50, 100],
     itemTypes: [],
     keyword: "",
     cart: [],
@@ -16,11 +16,11 @@ function initApp() {
     receiptNo: null,
     receiptDate: null,
     async loadApp() {
-      const response = await fetch("/reverse-proxy-url")
+      const response = await fetch("/api/config")
       const data = await response.json();
-      this.url = data.url;
+      this.url = data.proxyUrl;
 
-      this.loadProducts()
+      this.loadProducts();
     },
     async loadProducts() {
       const response = await fetch(`${this.url}/v1/api/item-types`)
@@ -31,7 +31,7 @@ function initApp() {
     async loadOrders() {
       this.orders = [];
       this.lineItems = [];
-      const response = await fetch(`${this.url}/v1/fulfillment-orders`)
+      const response = await fetch(`${this.url}/v1/api/orders?limit=20`)
       const data = await response.json();
       this.orders = data.orders;
       console.log("orders loaded", this.orders);
@@ -46,7 +46,11 @@ function initApp() {
         body: JSON.stringify(order)
       })
       const data = await response.json();
-      console.log("orders created", data);
+      if (!response.ok) {
+        throw new Error(data.message);
+      }
+      console.log("order created", data);
+      return data;
     },
     filteredProducts() {
       const rg = this.keyword ? new RegExp(this.keyword, "gi") : null;
@@ -165,7 +169,7 @@ function initApp() {
       sound.play();
       sound.onended = () => delete (sound);
     },
-    printAndProceed() {
+    async printAndProceed() {
       const receiptContent = document.getElementById('receipt-content');
       const titleBefore = document.title;
       const printArea = document.getElementById('print-area');
@@ -179,36 +183,26 @@ function initApp() {
       printArea.innerHTML = '';
       document.title = titleBefore;
 
-      // TODO save sale data to database
-
-      let kitchens = [], baristas = [];
-      for (let c of this.cart) {
-        console.log("cart", c);
-        if (c.productType > 5) {
-          kitchens.push({ "itemType": c.productType });
-        } else {
-          baristas.push({ "itemType": c.productType });
+      const baristaItems = [], kitchenItems = [];
+      for (const c of this.cart) {
+        // type 0-5 là đồ uống, 6-9 là đồ ăn (theo product). Mỗi ly, mỗi cái bánh là một món.
+        const items = c.productType > 5 ? kitchenItems : baristaItems;
+        for (let i = 0; i < c.qty; i++) {
+          items.push({ itemType: c.name });
         }
       }
-      console.log("carts", {
-        "commandType": 0,
-        "orderSource": 0,
-        "location": 0,
-        "loyaltyMemberId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-        "timestamp": "2022-07-04T11:38:00.210Z",
-        "baristaItems": baristas,
-        "kitchenItems": kitchens
-      });
 
-      this.createOrder({
-        "commandType": 0,
-        "orderSource": 0,
-        "location": 0,
-        "loyaltyMemberId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-        "timestamp": "2022-07-04T11:38:00.210Z",
-        "baristaItems": baristas,
-        "kitchenItems": kitchens
-      });
+      try {
+        await this.createOrder({
+          orderSource: "ORDER_SOURCE_WEB",
+          location: "LOCATION_ATLANTA",
+          baristaItems,
+          kitchenItems,
+        });
+      } catch (err) {
+        alert(`Không đặt được order: ${err.message}`);
+        return;
+      }
 
       this.clear();
     }

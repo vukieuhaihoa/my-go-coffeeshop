@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="static/css/style.css" />
     <link rel="shortcut icon" href="static/favicon.ico" type="image/x-icon" />
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.10.3/dist/cdn.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.10.3/dist/cdn.min.js"></script>
     <script src="static/js/script.js"></script>
   </head>
   <body class="bg-blue-gray-50" x-data="initApp()" x-init="loadApp()">
@@ -591,7 +591,7 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <template x-for="(item, index) in cart" :key="item">
+                    <template x-for="(item, index) in cart" :key="item.productType">
                       <tr>
                         <td class="py-2 text-center" x-text="index+1"></td>
                         <td class="py-2 text-left">
@@ -667,11 +667,11 @@
                           <td class="py-2 text-center" x-text="index+1"></td>
                           <td
                             class="py-2 text-center"
-                            x-text="item.localtion"
+                            x-text="item.location"
                           ></td>
                           <td
                             class="py-2 text-center"
-                            x-text="item.orderStatus"
+                            x-text="item.status"
                           ></td>
                           <td class="py-2 text-left">
                             <template
@@ -680,9 +680,9 @@
                             >
                               <div class="py-2 text-left">
                                 <span x-text="idx+1"></span>
-                                <span x-text="line.name"></span>
+                                <span x-text="line.itemType"></span>
                                 <span x-text="priceFormat(line.price)"></span>
-                                <span x-text="line.itemStatus"></span>
+                                <span x-text="line.status"></span>
                               </div>
                             </template>
                           </td>
