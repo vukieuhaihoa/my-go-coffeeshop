@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS kitchen.foods;
+DROP SCHEMA IF EXISTS kitchen;

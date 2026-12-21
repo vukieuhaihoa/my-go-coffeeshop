@@ -143,7 +143,7 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 	// ------------- run RabbitMQ consumer -------------
 	g.Go(func() error {
 		err := rabbitmq.Run(gctx, app.cfg.RabbitMQ.URL, topo,
-			rabbitmq.Consume(topo.CounterQueue, consumerTag, track.DrinkReady, app.log),
+			rabbitmq.Consume(topo.CounterQueue, consumerTag, track.ItemReady, app.log),
 			rabbitmq.WithName(app.cfg.Name+" (consume)"),
 			rabbitmq.WithAttempts(app.cfg.ConnectAttempts),
 			rabbitmq.WithLogger(app.log),
