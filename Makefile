@@ -4,12 +4,21 @@ COUNTER_CONFIG_PATH ?= cmd/counter/config.yml
 RABBITMQ_TEST_URL ?= amqp://guest:guest@localhost:5672/
 BARISTA_CONFIG_PATH ?= cmd/barista/config.yml
 KITCHEN_CONFIG_PATH ?= cmd/kitchen/config.yml
+WEB_CONFIG_PATH ?= cmd/web/config.yml
+
 
 # Mật khẩu Postgres chỉ nằm trong .env (không commit). Đọc .env để có POSTGRES_USER, POSTGRES_DB, POSTGRES_PASSWORD,
 # rồi đưa mật khẩu cho driver qua biến môi trường PGPASSWORD. Dấu - trước include: không có .env thì bỏ qua.
 -include .env
 export PGPASSWORD = $(POSTGRES_PASSWORD)
 POSTGRES_TEST_URL ?= postgres://$(POSTGRES_USER)@localhost:5432/$(POSTGRES_DB)?sslmode=disable
+
+.PHONY: run-web build-web
+run-web:
+	go run ./cmd/web/ -config $(WEB_CONFIG_PATH)
+
+build-web:
+	go build -o bin/web ./cmd/web
 
 .PHONY: run-kitchen build-kitchen
 run-kitchen:
