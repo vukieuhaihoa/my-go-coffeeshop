@@ -5,7 +5,7 @@ RABBITMQ_TEST_URL ?= amqp://guest:guest@localhost:5672/
 BARISTA_CONFIG_PATH ?= cmd/barista/config.yml
 KITCHEN_CONFIG_PATH ?= cmd/kitchen/config.yml
 WEB_CONFIG_PATH ?= cmd/web/config.yml
-
+E2E_WEB_URL ?= http://localhost:8888
 
 # Mật khẩu Postgres chỉ nằm trong .env (không commit). Đọc .env để có POSTGRES_USER, POSTGRES_DB, POSTGRES_PASSWORD,
 # rồi đưa mật khẩu cho driver qua biến môi trường PGPASSWORD. Dấu - trước include: không có .env thì bỏ qua.
@@ -55,7 +55,7 @@ run-proxy:
 build-proxy:
 	go build -o bin/proxy ./cmd/proxy
 
-.PHONY: tidy lint fmt test test-integration cover-integration
+.PHONY: tidy lint fmt test test-integration cover-integration test-e2e
 tidy:
 	go mod tidy
 
@@ -68,6 +68,10 @@ fmt:
 
 test:
 	go test -v -race -cover ./...
+
+# cần cả hệ thống đang chạy: docker compose up -d --build
+test-e2e:
+	E2E_WEB_URL=$(E2E_WEB_URL) go test -count=1 -v ./test/e2e/
 
 # cần RabbitMQ và Postgres đang chạy: docker compose up -d --wait rabbitmq postgres
 # không cần tạo bảng trước: test tự chạy migration (store.Migrate)
