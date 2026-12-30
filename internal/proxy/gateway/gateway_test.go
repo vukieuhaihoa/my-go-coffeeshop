@@ -31,11 +31,6 @@ func (nopOrders) Save(context.Context, *domain.Order) error { return nil }
 
 func (nopOrders) Recent(context.Context, int) ([]*domain.Order, error) { return nil, nil }
 
-// nopPublisher accepts every message and sends it nowhere.
-type nopPublisher struct{}
-
-func (nopPublisher) Publish(context.Context, string, []byte) error { return nil }
-
 func newTestGateway(t *testing.T) http.Handler {
 	t.Helper()
 
@@ -59,7 +54,7 @@ func newTestGateway(t *testing.T) http.Handler {
 
 	srv := grpc.NewServer()
 	productv1.RegisterProductServiceServer(srv, productapi.NewServer(catalog.New()))
-	counterv1.RegisterCounterServiceServer(srv, counterapi.NewServer(menu.NewClient(conn), nopOrders{}, nopPublisher{}, lg))
+	counterv1.RegisterCounterServiceServer(srv, counterapi.NewServer(menu.NewClient(conn), nopOrders{}, lg))
 
 	go func() { _ = srv.Serve(ls) }()
 	t.Cleanup(srv.Stop)

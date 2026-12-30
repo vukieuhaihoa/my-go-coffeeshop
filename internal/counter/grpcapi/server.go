@@ -3,7 +3,6 @@ package grpcapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -39,7 +38,7 @@ const (
 
 // OrderRepository keeps the orders the counter has taken.
 type OrderRepository interface {
-	// Save stores a new order with all its line items, or nothing at all.
+	// Save stores a new order with all its line items and its events, or nothing at all.
 	Save(ctx context.Context, o *domain.Order) error
 
 	// Recent returns the latest orders, the newest first, at most limit of them, each with all its items.
@@ -54,43 +53,36 @@ type Menu interface {
 	Prices(ctx context.Context, names []string) (map[string]float64, error)
 }
 
-// Publisher sends a message to the order exchange with the given routing key.
-type Publisher interface {
-	Publish(ctx context.Context, routingKey string, body []byte) error
-}
-
 // Server implements the gRPC server for the counter service.
 // It provides methods to handle order placement requests.
 type Server struct {
 	counterv1.UnimplementedCounterServiceServer
 	menu   Menu
 	orders OrderRepository
-	pub    Publisher
 	log    logger.Logger
 }
 
 var _ counterv1.CounterServiceServer = (*Server)(nil)
 
 // NewServer creates a new instance of the gRPC server for the counter service.
-// It initializes the server with the provided publisher and logger.
 // Parameters:
 //   - m: The menu instance used to look up item prices.
-//   - orders: The order repository used to save orders.
-//   - pub: The publisher instance used to send messages to the order exchange.
+//   - orders: The order repository used to save orders, with their events.
 //   - log: The logger to be used for logging within the server.
 //
 // Returns:
 //   - A pointer to a Server instance.
-func NewServer(m Menu, orders OrderRepository, pub Publisher, log logger.Logger) *Server {
+func NewServer(m Menu, orders OrderRepository, log logger.Logger) *Server {
 	return &Server{
 		menu:   m,
 		orders: orders,
-		pub:    pub,
 		log:    log,
 	}
 }
 
-// PlaceOrder handles the PlaceOrder gRPC request by validating the request, preparing the order data, and publishing it to the appropriate order queues (barista and kitchen).
+// PlaceOrder handles the PlaceOrder gRPC request by validating the request, preparing the order data,
+// and saving it with the events for the barista and the kitchen. It does not wait for RabbitMQ:
+// the events wait in the outbox, and the relay sends them.
 // Parameters:
 //   - ctx: The context for managing the request's lifecycle.
 //   - req: The PlaceOrderRequest containing the order details.
@@ -144,18 +136,6 @@ func (s *Server) PlaceOrder(ctx context.Context, req *counterv1.PlaceOrderReques
 
 	if err := s.save(ctx, order); err != nil {
 		return nil, err
-	}
-
-	for _, e := range order.Events() {
-		body, err := json.Marshal(e)
-		if err != nil {
-			s.log.Error("marshal event", "order_id", order.ID, "error", err)
-			return nil, status.Error(codes.Internal, "encode event")
-		}
-		if err := s.pub.Publish(ctx, e.RoutingKey(), body); err != nil {
-			s.log.Error("publish event", "order_id", order.ID, "routing_key", e.RoutingKey(), "error", err)
-			return nil, status.Error(codes.Unavailable, "order queue is unavailable")
-		}
 	}
 
 	s.log.Info("order placed", "order_id", order.ID, "items", len(order.LineItems()), "total", order.Total())

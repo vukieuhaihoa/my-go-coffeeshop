@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"slices"
@@ -14,8 +15,16 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/domain"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/event"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/postgres"
 )
+
+// newOrders returns the repository under test. The events of the orders it saves go to an exchange of
+// the test, and their outbox rows are deleted after the test (see testExchange).
+func newOrders(t *testing.T, db *sql.DB) *Orders {
+	t.Helper()
+	return NewOrders(db, testExchange(t, db))
+}
 
 // testURL returns POSTGRES_TEST_URL, or skips the test when it is not set.
 func testURL(t *testing.T) string {
@@ -75,7 +84,7 @@ func newOrder(t *testing.T, loyaltyMemberID string) *domain.Order {
 
 func TestSaveThenByIDGivesBackTheSameOrder(t *testing.T) {
 	db := openDB(t)
-	orders := NewOrders(db)
+	orders := newOrders(t, db)
 
 	for _, loyalty := range []string{"", "member-42"} {
 		t.Run("loyalty="+loyalty, func(t *testing.T) {
@@ -121,7 +130,7 @@ func TestSaveThenByIDGivesBackTheSameOrder(t *testing.T) {
 
 func TestSaveStoresNoLoyaltyMemberAsNull(t *testing.T) {
 	db := openDB(t)
-	orders := NewOrders(db)
+	orders := newOrders(t, db)
 
 	ctx := context.Background()
 	want := newOrder(t, "")
@@ -154,7 +163,7 @@ func TestSaveIsAllOrNothing(t *testing.T) {
 		})
 	deleteOrder(t, db, bad.ID)
 
-	err := NewOrders(db).Save(ctx, bad)
+	err := newOrders(t, db).Save(ctx, bad)
 	if err == nil {
 		t.Fatal("Save of a line item with a wrong station: expected an error, got nil")
 	}
@@ -172,10 +181,94 @@ func TestSaveIsAllOrNothing(t *testing.T) {
 	}
 }
 
+func TestSaveWritesOneOutboxMessagePerEvent(t *testing.T) {
+	db := openDB(t)
+	exchange := testExchange(t, db)
+	ctx := context.Background()
+	o := newOrder(t, "")
+	deleteOrder(t, db, o.ID)
+
+	if err := NewOrders(db, exchange).Save(ctx, o); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	rows, err := db.QueryContext(ctx,
+		"SELECT routing_key, body, sent_at IS NULL FROM counter.outbox WHERE exchange = $1 ORDER BY id", exchange)
+	if err != nil {
+		t.Fatalf("query outbox: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var (
+		keys      []string
+		lineItems []uuid.UUID
+	)
+	for rows.Next() {
+		var (
+			key    string
+			body   []byte
+			unsent bool
+		)
+		if err := rows.Scan(&key, &body, &unsent); err != nil {
+			t.Fatalf("scan outbox row: %v", err)
+		}
+		if !unsent {
+			t.Errorf("message %s is marked sent already, want not sent yet", key)
+		}
+		// BaristaOrdered and KitchenOrdered give the same JSON: read both as a BaristaOrdered.
+		var e event.BaristaOrdered
+		if err := json.Unmarshal(body, &e); err != nil {
+			t.Fatalf("decode body %s: %v", body, err)
+		}
+		if e.OrderID != o.ID {
+			t.Errorf("message %s: order ID %s, want %s", key, e.OrderID, o.ID)
+		}
+		keys = append(keys, key)
+		lineItems = append(lineItems, e.LineItemID)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read outbox: %v", err)
+	}
+
+	wantKeys := []string{event.BaristaOrderKey, event.BaristaOrderKey, event.KitchenOrderKey}
+	if !slices.Equal(keys, wantKeys) {
+		t.Errorf("routing keys %v, want %v", keys, wantKeys)
+	}
+	wantItems := lo.Map(o.LineItems(), func(item domain.LineItem, _ int) uuid.UUID { return item.ID })
+	if !slices.Equal(lineItems, wantItems) {
+		t.Errorf("line items %v, want %v", lineItems, wantItems)
+	}
+}
+
+func TestSaveWritesNoOrderIfItsEventsCannotBeSaved(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	o := newOrder(t, "")
+	deleteOrder(t, db, o.ID)
+
+	// An empty exchange breaks the CHECK of the outbox, after the order and its items are written.
+	err := NewOrders(db, "").Save(ctx, o)
+	if err == nil {
+		t.Fatal("Save with an empty exchange: expected an error, got nil")
+	}
+	t.Logf("Save: %v", err)
+
+	var orders, items int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM counter.orders WHERE id = $1", o.ID).Scan(&orders); err != nil {
+		t.Fatalf("count orders: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM counter.line_items WHERE order_id = $1", o.ID).Scan(&items); err != nil {
+		t.Fatalf("count line items: %v", err)
+	}
+	if orders != 0 || items != 0 {
+		t.Errorf("after a failed Save: %d order rows and %d line item rows, want 0 and 0", orders, items)
+	}
+}
+
 func TestByIDUnknownOrder(t *testing.T) {
 	db := openDB(t)
 	ctx := context.Background()
-	_, err := NewOrders(db).ByID(ctx, uuid.Must(uuid.NewV7()))
+	_, err := newOrders(t, db).ByID(ctx, uuid.Must(uuid.NewV7()))
 	if err == nil {
 		t.Fatal("ByID of unknown order: expected an error, got nil")
 	}
@@ -222,7 +315,7 @@ func checkStatuses(t *testing.T, orders *Orders, id uuid.UUID, wantItems []domai
 
 func TestUpdateSavesTheChanges(t *testing.T) {
 	db := openDB(t)
-	orders := NewOrders(db)
+	orders := newOrders(t, db)
 	ctx := context.Background()
 
 	o := newOrder(t, "") // LATTE, CAPPUCCINO, CROISSANT
@@ -250,7 +343,7 @@ func TestUpdateSavesTheChanges(t *testing.T) {
 
 func TestUpdateSavesNothingWhenChangeFails(t *testing.T) {
 	db := openDB(t)
-	orders := NewOrders(db)
+	orders := newOrders(t, db)
 	ctx := context.Background()
 
 	o := newOrder(t, "") // LATTE, CAPPUCCINO, CROISSANT
@@ -273,7 +366,7 @@ func TestUpdateSavesNothingWhenChangeFails(t *testing.T) {
 
 func TestUpdateUnknownOrder(t *testing.T) {
 	db := openDB(t)
-	orders := NewOrders(db)
+	orders := newOrders(t, db)
 	ctx := context.Background()
 	id := uuid.Must(uuid.NewV7())
 	var called bool
@@ -297,7 +390,7 @@ func TestUpdateUnknownOrder(t *testing.T) {
 // "nothing is ready", and the one that writes last puts the other drink back to pending.
 func TestUpdateWaitsForAnotherUpdateOfTheSameOrder(t *testing.T) {
 	db := openDB(t)
-	orders := NewOrders(db)
+	orders := newOrders(t, db)
 	ctx := context.Background()
 
 	o := domain.NewOrder("ORDER_SOURCE_WEB", "LOCATION_ATLANTA", "")
@@ -331,7 +424,7 @@ func TestUpdateWaitsForAnotherUpdateOfTheSameOrder(t *testing.T) {
 
 func TestRecentGivesWholeOrdersNewestFirst(t *testing.T) {
 	db := openDB(t)
-	orders := NewOrders(db)
+	orders := newOrders(t, db)
 	ctx := context.Background()
 
 	// Three orders of three items each, saved one after the other.
