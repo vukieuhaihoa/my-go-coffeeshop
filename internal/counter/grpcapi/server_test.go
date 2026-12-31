@@ -23,14 +23,11 @@ import (
 )
 
 // fakeOrders keeps saved orders in memory.
-// If pub is set, it also remembers how many messages had been published when Save was called.
 type fakeOrders struct {
 	saved       []*domain.Order
 	err         error
 	deadline    time.Time
 	hasDeadline bool
-	pub         *spyPublisher
-	sentAtSave  int
 
 	recent    []*domain.Order // what Recent returns
 	recentErr error           // what Recent fails with
@@ -39,9 +36,7 @@ type fakeOrders struct {
 
 func (f *fakeOrders) Save(ctx context.Context, o *domain.Order) error {
 	f.deadline, f.hasDeadline = ctx.Deadline()
-	if f.pub != nil {
-		f.sentAtSave = len(f.pub.sent)
-	}
+
 	if f.err != nil {
 		return f.err
 	}
@@ -76,25 +71,6 @@ func newMenu() *fakeMenu {
 	return &fakeMenu{prices: map[string]float64{"LATTE": 4.5, "ESPRESSO": 3.5, "CROISSANT": 3.25}}
 }
 
-type message struct {
-	key  string
-	body []byte
-}
-
-type spyPublisher struct {
-	sent []message
-	err  error
-}
-
-func (s *spyPublisher) Publish(_ context.Context, routingKey string, body []byte) error {
-	if s.err != nil {
-		return s.err
-	}
-
-	s.sent = append(s.sent, message{key: routingKey, body: body})
-	return nil
-}
-
 func items(names ...string) []*counterv1.OrderItem {
 	result := make([]*counterv1.OrderItem, len(names))
 	for i, name := range names {
@@ -103,22 +79,21 @@ func items(names ...string) []*counterv1.OrderItem {
 	return result
 }
 
-func newServer(t *testing.T, m Menu, orders OrderRepository, pub Publisher) *Server {
+func newServer(t *testing.T, m Menu, orders OrderRepository) *Server {
 	t.Helper()
 	log, err := logger.NewSlogLogger(io.Discard, "DEBUG")
 	if err != nil {
 		t.Fatalf("create logger: %v", err)
 	}
 
-	return NewServer(m, orders, pub, log)
+	return NewServer(m, orders, log)
 }
 
-func TestPlaceOrderPublishesOneEventPerItem(t *testing.T) {
+func TestPlaceOrderSavesOneEventPerItem(t *testing.T) {
 	m := newMenu()
-	pub := &spyPublisher{}
-	orders := &fakeOrders{pub: pub}
+	orders := &fakeOrders{}
 
-	res, err := newServer(t, m, orders, pub).PlaceOrder(context.Background(), &counterv1.PlaceOrderRequest{
+	res, err := newServer(t, m, orders).PlaceOrder(context.Background(), &counterv1.PlaceOrderRequest{
 		OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
 		Location:     commonv1.Location_LOCATION_ATLANTA,
 		BaristaItems: items("LATTE", "ESPRESSO"),
@@ -134,9 +109,6 @@ func TestPlaceOrderPublishesOneEventPerItem(t *testing.T) {
 	if orderID == "" {
 		t.Error("expected order ID to be set, got empty string")
 	}
-	if len(pub.sent) != 3 {
-		t.Fatalf("expected 3 messages to be published, got %d", len(pub.sent))
-	}
 	if len(orders.saved) != 1 {
 		t.Fatalf("expected 1 order to be saved, got %d", len(orders.saved))
 	}
@@ -148,28 +120,35 @@ func TestPlaceOrderPublishesOneEventPerItem(t *testing.T) {
 		t.Errorf("expected menu to be asked for [LATTE, ESPRESSO, CROISSANT], got %v", m.asked)
 	}
 
-	lineItemsID := []string{}
+	// The events are saved with the order: Save writes them to the outbox, and the relay sends them.
+	events := orders.saved[0].Events()
+	if len(events) != 3 {
+		t.Fatalf("expected 3 events in the saved order, got %d", len(events))
+	}
 
 	wantKeys := []string{
 		event.BaristaOrderKey,
 		event.BaristaOrderKey,
 		event.KitchenOrderKey,
 	}
-	for i, msg := range pub.sent {
-		if msg.key != wantKeys[i] {
-			t.Errorf("message %d: expected routing key %s, got %s", i, wantKeys[i], msg.key)
+	lineItemsID := []string{}
+	for i, e := range events {
+		if e.RoutingKey() != wantKeys[i] {
+			t.Errorf("event %d: expected routing key %s, got %s", i, wantKeys[i], e.RoutingKey())
 		}
-		var body event.BaristaOrdered
-		if err := json.Unmarshal(msg.body, &body); err != nil {
-			t.Fatalf("message %d: unmarshal body: %v", i, err)
+		// BaristaOrdered and KitchenOrdered give the same JSON: read both as a BaristaOrdered.
+		body, err := json.Marshal(e)
+		if err != nil {
+			t.Fatalf("event %d: marshal: %v", i, err)
 		}
-		if body.OrderID.String() != orderID {
-			t.Errorf("message %d: expected order ID %s, got %s", i, orderID, body.OrderID.String())
+		var got event.BaristaOrdered
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("event %d: unmarshal: %v", i, err)
 		}
-		lineItemsID = append(lineItemsID, body.LineItemID.String())
-	}
-	if len(lineItemsID) != 3 {
-		t.Fatalf("expected 3 line item IDs, got %d", len(lineItemsID))
+		if got.OrderID.String() != orderID {
+			t.Errorf("event %d: expected order ID %s, got %s", i, orderID, got.OrderID)
+		}
+		lineItemsID = append(lineItemsID, got.LineItemID.String())
 	}
 	if lineItemsID[0] == lineItemsID[1] || lineItemsID[0] == lineItemsID[2] || lineItemsID[1] == lineItemsID[2] {
 		t.Errorf("expected line item IDs to be unique, got %v", lineItemsID)
@@ -178,12 +157,11 @@ func TestPlaceOrderPublishesOneEventPerItem(t *testing.T) {
 
 func TestPlaceOrderGivesTheMenuADeadline(t *testing.T) {
 	m := newMenu()
-	pub := &spyPublisher{}
-	orders := &fakeOrders{pub: pub}
+	orders := &fakeOrders{}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	_, err := newServer(t, m, orders, pub).PlaceOrder(ctx, &counterv1.PlaceOrderRequest{
+	_, err := newServer(t, m, orders).PlaceOrder(ctx, &counterv1.PlaceOrderRequest{
 		OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
 		Location:     commonv1.Location_LOCATION_ATLANTA,
 		BaristaItems: items("LATTE"),
@@ -202,13 +180,11 @@ func TestPlaceOrderGivesTheMenuADeadline(t *testing.T) {
 
 func TestPlaceOrderErrors(t *testing.T) {
 	tests := []struct {
-		name      string
-		modify    func(*counterv1.PlaceOrderRequest)
-		pubErr    error
-		menuErr   error
-		saveErr   error
-		wantSaved int
-		wantCode  codes.Code
+		name     string
+		modify   func(*counterv1.PlaceOrderRequest)
+		menuErr  error
+		saveErr  error
+		wantCode codes.Code
 	}{
 		{
 			name: "no source",
@@ -271,12 +247,6 @@ func TestPlaceOrderErrors(t *testing.T) {
 			wantCode: codes.InvalidArgument,
 		},
 		{
-			name:      "broker down",
-			pubErr:    errors.New("channel closed"),
-			wantCode:  codes.Unavailable,
-			wantSaved: 1,
-		},
-		{
 			name:     "store down",
 			saveErr:  errors.New("connection refused"),
 			wantCode: codes.Unavailable,
@@ -288,8 +258,7 @@ func TestPlaceOrderErrors(t *testing.T) {
 			m := newMenu()
 			m.err = tt.menuErr
 
-			pub := &spyPublisher{err: tt.pubErr}
-			orders := &fakeOrders{pub: pub, err: tt.saveErr}
+			orders := &fakeOrders{err: tt.saveErr}
 			req := &counterv1.PlaceOrderRequest{
 				OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
 				Location:     commonv1.Location_LOCATION_ATLANTA,
@@ -300,7 +269,7 @@ func TestPlaceOrderErrors(t *testing.T) {
 				tt.modify(req)
 			}
 
-			_, err := newServer(t, m, orders, pub).PlaceOrder(context.Background(), req)
+			_, err := newServer(t, m, orders).PlaceOrder(context.Background(), req)
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -313,30 +282,19 @@ func TestPlaceOrderErrors(t *testing.T) {
 			if status.Code(err) != tt.wantCode {
 				t.Errorf("code = %v, want %v (error: %v)", status.Code(err), tt.wantCode, err)
 			}
-			if len(pub.sent) != 0 {
-				t.Errorf("published %d messages, want none", len(pub.sent))
-			}
-
-			if len(orders.saved) != tt.wantSaved {
-				t.Errorf("saved %d orders, want %d", len(orders.saved), tt.wantSaved)
-			}
 		})
 	}
 }
 
-func TestPlaceOrderSavesBeforePublishing(t *testing.T) {
-	pub := &spyPublisher{}
-	orders := &fakeOrders{pub: pub}
-	_, err := newServer(t, newMenu(), orders, pub).PlaceOrder(context.Background(), &counterv1.PlaceOrderRequest{
+func TestPlaceOrderGivesTheStoreADeadline(t *testing.T) {
+	orders := &fakeOrders{}
+	_, err := newServer(t, newMenu(), orders).PlaceOrder(context.Background(), &counterv1.PlaceOrderRequest{
 		OrderSource:  commonv1.OrderSource_ORDER_SOURCE_WEB,
 		Location:     commonv1.Location_LOCATION_ATLANTA,
 		BaristaItems: items("LATTE", "ESPRESSO"),
 	})
 	if err != nil {
 		t.Fatalf("place order: %v", err)
-	}
-	if orders.sentAtSave != 0 {
-		t.Errorf("expected 0 messages sent at save, got %d", orders.sentAtSave)
 	}
 	if !orders.hasDeadline {
 		t.Fatal("expected orders to have a deadline, got none")
@@ -354,7 +312,7 @@ func TestListOrders(t *testing.T) {
 		placedAt, []domain.LineItem{latte, croissant})
 
 	orders := &fakeOrders{recent: []*domain.Order{o}}
-	got, err := newServer(t, newMenu(), orders, nil).ListOrders(context.Background(), &counterv1.ListOrdersRequest{})
+	got, err := newServer(t, newMenu(), orders).ListOrders(context.Background(), &counterv1.ListOrdersRequest{})
 	if err != nil {
 		t.Fatalf("list orders: %v", err)
 	}
@@ -406,7 +364,7 @@ func TestListOrdersLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(fmt.Sprint(tt.limit), func(t *testing.T) {
 			orders := &fakeOrders{}
-			_, err := newServer(t, newMenu(), orders, nil).ListOrders(context.Background(), &counterv1.ListOrdersRequest{
+			_, err := newServer(t, newMenu(), orders).ListOrders(context.Background(), &counterv1.ListOrdersRequest{
 				Limit: tt.limit,
 			})
 			if status.Code(err) != tt.wantCode {
@@ -421,7 +379,7 @@ func TestListOrdersLimit(t *testing.T) {
 
 func TestListOrdersStoreFails(t *testing.T) {
 	orders := &fakeOrders{recentErr: errors.New("connection refused")}
-	_, err := newServer(t, newMenu(), orders, nil).ListOrders(context.Background(), &counterv1.ListOrdersRequest{})
+	_, err := newServer(t, newMenu(), orders).ListOrders(context.Background(), &counterv1.ListOrdersRequest{})
 	if status.Code(err) != codes.Unavailable {
 		t.Errorf("code = %v, want %v (error: %v)", status.Code(err), codes.Unavailable, err)
 	}

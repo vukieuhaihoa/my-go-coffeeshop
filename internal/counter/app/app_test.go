@@ -83,8 +83,24 @@ func newTestConn(t *testing.T, lis *bufconn.Listener) *grpc.ClientConn {
 	return conn
 }
 
+// deleteOutboxAfter deletes the outbox rows of exchange when the test ends, even if it fails early.
+func deleteOutboxAfter(t *testing.T, url, exchange string) {
+	t.Helper()
+	t.Cleanup(func() {
+		db, err := postgres.Open(context.Background(), url, postgres.WithRetry(1, 0))
+		if err != nil {
+			t.Errorf("open database: %v", err)
+			return
+		}
+		defer func() { _ = db.Close() }()
+		if _, err := db.ExecContext(context.Background(), "DELETE FROM counter.outbox WHERE exchange = $1", exchange); err != nil {
+			t.Errorf("delete outbox rows of %s: %v", exchange, err)
+		}
+	})
+}
+
 // loadOrder reads a placed order back from the database, and deletes it when the test ends.
-func loadOrder(t *testing.T, url, id string) *domain.Order {
+func loadOrder(t *testing.T, url, exchange, id string) *domain.Order {
 	t.Helper()
 	orderID, err := uuid.Parse(id)
 	if err != nil {
@@ -100,7 +116,7 @@ func loadOrder(t *testing.T, url, id string) *domain.Order {
 		_ = db.Close()
 	})
 
-	order, err := store.NewOrders(db).ByID(context.Background(), orderID)
+	order, err := store.NewOrders(db, exchange).ByID(context.Background(), orderID)
 	if err != nil {
 		t.Fatalf("load order %s: %v", orderID, err)
 	}
@@ -144,7 +160,8 @@ func TestRunFailsWithoutRabbitMQ(t *testing.T) {
 		t.Fatalf("Failed to create logger: %v", err)
 	}
 
-	cfg := testConfig("amqp://127.0.0.1:1/", "orders")
+	// Not "orders": the relay of this test must not touch the outbox rows of the counter in Docker.
+	cfg := testConfig("amqp://127.0.0.1:1/", "test.orders.no-rabbitmq")
 	cfg.ProductAddr = "127.0.0.1:1" // doesn't matter, just needs to be set
 
 	err = New(cfg, lg).Run(context.Background(), bufconn.Listen(1<<20))
@@ -175,6 +192,8 @@ func TestRunPublishesOrder(t *testing.T) {
 	topo := rabbitmqtest.Topology(t, ch)
 	cfg := testConfig(url, topo.Exchange)
 	cfg.ProductAddr = startProduct(t)
+
+	deleteOutboxAfter(t, cfg.Postgres.URL, topo.Exchange)
 
 	lis := bufconn.Listen(1 << 20)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -207,6 +226,10 @@ func TestRunPublishesOrder(t *testing.T) {
 	if d.DeliveryMode != amqp.Persistent {
 		t.Fatalf("expected delivery mode 'persistent', got '%d'", d.DeliveryMode)
 	}
+	// The relay sends the ID of the outbox row as the MessageId.
+	if _, err = uuid.Parse(d.MessageId); err != nil {
+		t.Errorf("MessageId = %q, want a UUID: %v", d.MessageId, err)
+	}
 
 	var body event.BaristaOrdered
 	err = json.Unmarshal(d.Body, &body)
@@ -233,7 +256,7 @@ func TestRunPublishesOrder(t *testing.T) {
 		t.Errorf("KitchenOrdered = %+v, want a CROISSANT of order %s", food, body.OrderID)
 	}
 
-	saved := loadOrder(t, cfg.Postgres.URL, res.GetOrderId())
+	saved := loadOrder(t, cfg.Postgres.URL, topo.Exchange, res.GetOrderId())
 	if items := saved.LineItems(); len(items) != 2 || items[0].ItemType != "LATTE" || items[1].ItemType != "CROISSANT" {
 		t.Errorf("saved order = %+v, want 2 items LATTE and CROISSANT", saved)
 	}

@@ -66,14 +66,16 @@ Trình duyệt tải trang từ web, rồi **tự** gọi proxy. Web không gọ
 sequenceDiagram
     participant C as client
     participant Co as counter
+    participant R as relay trong counter
     participant B as barista
     participant K as kitchen
 
     C->>Co: PlaceOrder (LATTE, CROISSANT)
-    Note over Co: lưu order "placed", hai món "pending"
-    Co-->>B: BaristaOrdered (LATTE)
-    Co-->>K: KitchenOrdered (CROISSANT)
+    Note over Co: một transaction ghi order "placed", hai món "pending" và hai event vào outbox
     Co->>C: order_id
+    R-->>B: BaristaOrdered (LATTE)
+    R-->>K: KitchenOrdered (CROISSANT)
+    Note over R: RabbitMQ xác nhận từng message, relay mới đánh dấu đã gửi
     par barista và kitchen làm cùng lúc
         Note over B: pha, ghi vào barista.drinks
         B-->>Co: DrinkReady
@@ -85,6 +87,8 @@ sequenceDiagram
 ```
 
 Nét liền là gọi gRPC, nét đứt là event qua RabbitMQ.
+
+`PlaceOrder` không gửi event lên RabbitMQ. Nó ghi các event vào bảng `counter.outbox`, **trong cùng transaction** với order, rồi trả `order_id`. Một relay chạy nền trong counter đọc các dòng chưa gửi, gửi từng message, chờ RabbitMQ xác nhận, rồi mới đánh dấu `sent_at`. RabbitMQ tắt thì `PlaceOrder` vẫn trả OK, và các event nằm chờ tới khi RabbitMQ chạy lại. Relay có thể gửi một message hai lần (gửi xong mà chết trước khi kịp đánh dấu), nên mỗi message mang một `MessageId` cố định: ID của dòng outbox.
 
 Đây là một **choreography saga**: không service nào điều khiển cả chuỗi. Mỗi service nghe event của mình, làm phần việc của mình, rồi gửi event cho bước sau. Mỗi service chỉ đọc và ghi schema của chính nó (`counter`, `barista`, `kitchen`).
 

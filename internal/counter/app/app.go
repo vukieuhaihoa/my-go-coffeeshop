@@ -18,6 +18,7 @@ import (
 	counterv1 "github.com/vukieuhaihoa/my-go-coffeeshop/gen/go/coffeeshop/counter/v1"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/grpcapi"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/menu"
+	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/relay"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/store"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/internal/counter/tracker"
 	"github.com/vukieuhaihoa/my-go-coffeeshop/pkg/grpcserver"
@@ -29,8 +30,14 @@ import (
 )
 
 const (
+	// shutdownTimeout is the maximum time to wait for the gRPC server to gracefully stop.
 	shutdownTimeout = 5 * time.Second
-	consumerTag     = "counter"
+
+	// consumerTag is the tag used for the RabbitMQ consumer.
+	consumerTag = "counter"
+
+	// relayInterval is how often the relay looks in the outbox for events to send.
+	relayInterval = 200 * time.Millisecond
 )
 
 // App represents the main application for the counter service.
@@ -80,9 +87,10 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 	}
 	app.log.Info("database migrated")
 
-	orders := store.NewOrders(db)
+	// Save puts the events of an order in the outbox, in the same transaction as the order.
+	topo := rabbitmq.NewTopology(app.cfg.Exchange)
+	orders := store.NewOrders(db, topo.Exchange)
 	track := tracker.New(orders, app.log)
-
 	// ------------- end of setup database connection and migrate -------------
 
 	// ------------- setup gRPC client for product service -------------
@@ -98,8 +106,8 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 	// ------------- end of setup gRPC client for product service -------------
 
 	// ------------- setup RabbitMQ publisher -------------
-	topo := rabbitmq.NewTopology(app.cfg.Exchange)
 	pub := rabbitmq.NewPublisher(topo.Exchange)
+	rel := relay.New(store.NewOutbox(db, topo.Exchange), pub, app.log, relayInterval)
 	// ------------- end of setup RabbitMQ publisher -------------
 
 	// ------------- setup gRPC server -------------
@@ -108,7 +116,6 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 		srv,
 		grpcapi.NewServer(menu.NewClient(productConn),
 			orders,
-			pub,
 			app.log),
 	)
 
@@ -155,35 +162,37 @@ func (app *App) Run(ctx context.Context, lis net.Listener) error {
 	})
 	// ------------- end of run RabbitMQ consumer -------------
 
-	// Take no order before RabbitMQ is there: the events of the order could not be sent.
-	select {
-	case <-pub.Ready():
-		// ------------- run gRPC server -------------
-		g.Go(func() error {
-			app.log.Info("gRPC server is listening",
-				"address", lis.Addr().String(),
-				"app", app.cfg.Name,
-				"version", app.cfg.Version,
-			)
-			if err := srv.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-				return fmt.Errorf("gRPC server serve: %w", err)
-			}
-			return nil
-		})
-		// ------------- end of run gRPC server -------------
+	// ------------- run the outbox relay -------------
+	// It sends the events of the orders to RabbitMQ, and keeps trying while RabbitMQ is down.
+	g.Go(func() error {
+		return rel.Run(gctx)
+	})
+	// ------------- end of run the outbox relay -------------
 
-		// ------------- graceful shutdown -------------
-		g.Go(func() error {
-			<-gctx.Done()
-			app.log.Info("shutting down", "reason", context.Cause(gctx))
+	// ------------- run gRPC server -------------
+	// Orders are taken even while RabbitMQ is down: their events wait in the outbox.
+	g.Go(func() error {
+		app.log.Info("gRPC server is listening",
+			"address", lis.Addr().String(),
+			"app", app.cfg.Name,
+			"version", app.cfg.Version,
+		)
+		if err := srv.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			return fmt.Errorf("gRPC server serve: %w", err)
+		}
+		return nil
+	})
+	// ------------- end of run gRPC server -------------
 
-			hs.Shutdown()
-			return grpcserver.GracefulStop(srv, shutdownTimeout)
-		})
-		// ------------- end of graceful shutdown -------------
+	// ------------- graceful shutdown -------------
+	g.Go(func() error {
+		<-gctx.Done()
+		app.log.Info("shutting down", "reason", context.Cause(gctx))
 
-	case <-gctx.Done():
-	}
+		hs.Shutdown()
+		return grpcserver.GracefulStop(srv, shutdownTimeout)
+	})
+	// ------------- end of graceful shutdown -------------
 
 	if err := g.Wait(); err != nil {
 		return fmt.Errorf("application run: %w", err)

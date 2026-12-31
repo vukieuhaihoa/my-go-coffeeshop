@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -19,12 +20,13 @@ var ErrOrderNotFound = errors.New("order not found")
 
 // Orders is the repository of orders: it saves and loads a whole order, line items included.
 type Orders struct {
-	db *sql.DB
+	db       *sql.DB
+	exchange string // the exchange to put the events in the outbox for
 }
 
 // NewOrders returns a repository that keeps orders in db.
-func NewOrders(db *sql.DB) *Orders {
-	return &Orders{db: db}
+func NewOrders(db *sql.DB, exchange string) *Orders {
+	return &Orders{db: db, exchange: exchange}
 }
 
 const (
@@ -74,6 +76,10 @@ SELECT o.id, o.order_source, o.location, o.loyalty_member_id, o.status, o.placed
 FROM recent o
 JOIN counter.line_items l ON l.order_id = o.id
 ORDER BY o.placed_at DESC, o.id DESC, l.id`
+
+	insertOutbox = `
+INSERT INTO counter.outbox (id, exchange, routing_key, body)
+VALUES ($1, $2, $3, $4)`
 )
 
 // querier is what *sql.DB and *sql.Tx have in common, so that the same code reads in a transaction or not.
@@ -82,7 +88,8 @@ type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// Save stores a new order and its line items in one transaction: either all rows are written, or none.
+// Save stores a new order, its line items and its events in one transaction: either all rows are written,
+// or none. The events wait in the outbox until the relay sends them: an order is never saved without them.
 func (r *Orders) Save(ctx context.Context, o *domain.Order) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -100,6 +107,18 @@ func (r *Orders) Save(ctx context.Context, o *domain.Order) error {
 	for _, item := range o.LineItems() {
 		if _, err := tx.ExecContext(ctx, insertLineItem, item.ID, o.ID, item.ItemType, item.Price, string(item.Station)); err != nil {
 			return fmt.Errorf("insert line item %s: %w", item.ID, err)
+		}
+	}
+
+	for _, e := range o.Events() {
+		body, err := json.Marshal(e)
+		if err != nil {
+			return fmt.Errorf("encode event of order %s: %w", o.ID, err)
+		}
+		// The ID is made once, here. The relay sends it as the MessageId each time it sends this event.
+		id := uuid.Must(uuid.NewV7())
+		if _, err := tx.ExecContext(ctx, insertOutbox, id, r.exchange, e.RoutingKey(), body); err != nil {
+			return fmt.Errorf("insert event of order %s: %w", o.ID, err)
 		}
 	}
 
